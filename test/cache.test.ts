@@ -251,6 +251,16 @@ describe("cache", () => {
       await clearCache();
     });
 
+    it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])(
+      "rejects an invalid max age (%s) before pruning",
+      async (maxAge) => {
+        await writeCache("prune-test/invalid-age", "sha-invalid-age", makeFacts());
+
+        await expect(pruneCache(maxAge)).rejects.toThrow(RangeError);
+        expect(await readCache("prune-test/invalid-age", "sha-invalid-age")).not.toBeNull();
+      }
+    );
+
     it("returns 0 when cache directory is empty", async () => {
       await clearCache();
       const pruned = await pruneCache(1000);

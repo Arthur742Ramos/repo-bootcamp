@@ -277,9 +277,13 @@ export async function clearCache(): Promise<number> {
 
 /**
  * Prune cache files older than maxAgeMs milliseconds
- * Returns the number of files deleted
+ * Returns the number of files deleted. Invalid ages are rejected before any filesystem work.
  */
 export async function pruneCache(maxAgeMs: number): Promise<number> {
+  if (!Number.isFinite(maxAgeMs) || maxAgeMs < 0) {
+    throw new RangeError("Cache max age must be a finite, nonnegative number of milliseconds.");
+  }
+
   try {
     const files = await readdir(CACHE_DIR);
     const jsonFiles = files.filter((f) => f.endsWith(".json"));
