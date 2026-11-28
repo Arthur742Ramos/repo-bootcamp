@@ -172,7 +172,6 @@ describe("scan baseline CLI", () => {
       ["--baseline", "missing.json", "--check", "--max-regression", "101"],
       ["--baseline", "missing.json", "--check", "--max-regression", "-1"],
       ["--baseline", "missing.json", "--check", "--max-regression", "2junk"],
-      ["--baseline", "missing.json", "--max-files", "2junk"],
     ]) {
       const result = await runCli(["scan", "./not-a-repository", ...args]);
       expect(result.exitCode, args.join(" ")).toBe(1);

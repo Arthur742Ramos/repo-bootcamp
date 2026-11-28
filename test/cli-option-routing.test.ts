@@ -87,6 +87,24 @@ describe("CLI option routing past root-command flag collisions", () => {
     );
   });
 
+  it.each([
+    [[], 200, "default"],
+    [["-m3"], 3, "cli"],
+    [["--max-files=3", "-m4"], 4, "cli"],
+  ] as const)(
+    "routes generation scan limits %j without changing option provenance",
+    async (args, maxFiles, source) => {
+      await runArgv(["./repo", ...args]);
+      expect(runMainCommand).toHaveBeenCalledWith(
+        "./repo",
+        expect.objectContaining({
+          maxFiles,
+          optionSource: expect.objectContaining({ maxFiles: source }),
+        })
+      );
+    }
+  );
+
   it("advertises scoped preflight in help and generated completion specs", async () => {
     const { collectCompletionSpec } = await import("../src/completion.js");
     const command = program.commands.find((command) => command.name() === "preflight")!;
