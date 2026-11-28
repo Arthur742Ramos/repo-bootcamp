@@ -173,7 +173,6 @@ describe("scan baseline CLI", () => {
       ["--baseline", "missing.json", "--check", "--max-regression", "-1"],
       ["--baseline", "missing.json", "--check", "--max-regression", "2junk"],
       ["--baseline", "missing.json", "--max-files", "2junk"],
-      ["--baseline", "missing.json", "--min-score", "2junk"],
     ]) {
       const result = await runCli(["scan", "./not-a-repository", ...args]);
       expect(result.exitCode, args.join(" ")).toBe(1);
@@ -182,6 +181,20 @@ describe("scan baseline CLI", () => {
       expect(result.stdout).toBe("");
     }
   }, 60_000);
+  it("rejects a malformed --min-score before reading a baseline", async () => {
+    const result = await runCli([
+      "scan",
+      "./not-a-repository",
+      "--baseline",
+      "missing.json",
+      "--check",
+      "--min-score=2junk",
+    ]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Expected a decimal number from 0 to 100.");
+    expect(result.stdout).toBe("");
+  });
+
   it("shows scan-only help and shell completion options", async () => {
     const scan = await runCli(["scan", "--help"]);
     expect(scan.stdout).toContain("--baseline <file>");

@@ -83,7 +83,7 @@ describe("security command", () => {
     expect(parsed.securityDeps.some((d: { name: string }) => d.name === "helmet")).toBe(true);
   }, 60_000);
 
-  it("supports the --check gate (passes with a low minimum, fails with an impossible one)", async () => {
+  it("accepts both inclusive --min-score bounds for a report scoring 100", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-security-e2e-"));
     tempDirs.push(tempDir);
     const repoPath = await createRepo(tempDir, SECURE_FILES);
@@ -91,8 +91,8 @@ describe("security command", () => {
     const passing = await runCli(["security", repoPath, "--check", "--min-score", "0"]);
     expect(passing.exitCode).toBe(0);
 
-    const failing = await runCli(["security", repoPath, "--check", "--min-score", "101"]);
-    expect(failing.exitCode).toBe(1);
-    expect(`${failing.stdout}\n${failing.stderr}`).toContain("below the required minimum");
+    const maximum = await runCli(["security", repoPath, "--check", "--min-score", "100"]);
+    expect(maximum.exitCode).toBe(0);
+    expect(`${maximum.stdout}\n${maximum.stderr}`).not.toContain("below the required minimum");
   }, 60_000);
 });

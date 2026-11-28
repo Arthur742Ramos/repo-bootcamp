@@ -91,9 +91,36 @@ describe("scan command", () => {
     const passing = await runCli(["scan", repoPath, "--check", "--min-score", "0"]);
     expect(passing.exitCode).toBe(0);
 
-    const failing = await runCli(["scan", repoPath, "--check", "--min-score", "101"]);
+    const failing = await runCli(["scan", repoPath, "--check", "--min-score", "100"]);
     expect(failing.exitCode).toBe(1);
     expect(`${failing.stdout}\n${failing.stderr}`).toContain("below the required minimum");
+  }, 60_000);
+
+  it.each(["scan", "health", "metrics", "security"])(
+    "rejects malformed --min-score values before %s runs",
+    async (command) => {
+      for (const value of ["", "-1", "101", "NaN", "Infinity", "0x20", "2junk"]) {
+        const result = await runCli([command, ".", "--check", "--json", "--min-score=" + value]);
+        expect(result.exitCode, value).toBe(1);
+        expect(result.stdout, value).toBe("");
+        expect(result.stderr, value).toContain("Expected a decimal number from 0 to 100.");
+      }
+    }
+  );
+
+  it("does not round a fractional minimum down before comparing it to the score", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-scan-e2e-"));
+    tempDirs.push(tempDir);
+    const repoPath = await createRepo(tempDir, FILES);
+    const report = await runCli(["scan", repoPath, "--json"]);
+    expect(report.exitCode).toBe(0);
+    const score: number = JSON.parse(report.stdout).scores.lowest;
+    expect(score).toBeLessThan(100);
+    const passing = await runCli(["scan", repoPath, "--check", "--min-score", String(score)]);
+    expect(passing.exitCode).toBe(0);
+    const failing = await runCli(["scan", repoPath, "--check", "--min-score", String(score + 0.5)]);
+    expect(failing.exitCode).toBe(1);
+    expect(failing.stderr).toContain("below the required minimum");
   }, 60_000);
 
   it("summarizes changes between real base and head scan reports", async () => {

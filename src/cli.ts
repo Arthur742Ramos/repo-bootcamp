@@ -241,7 +241,7 @@ interface ScanActionOptions {
   [key: string]: unknown;
   branch?: string;
   check?: boolean;
-  minScore?: string;
+  minScore?: number;
   json?: boolean;
   maxFiles?: string;
   keepTemp?: boolean;
@@ -328,7 +328,24 @@ function registerScanCommand(config: {
     .description(config.description)
     .option("-b, --branch <branch>", "Branch to analyze", "")
     .option("--check", config.checkHelp)
-    .option("--min-score <score>", config.minScoreHelp, "70")
+    .option(
+      "--min-score <score>",
+      config.minScoreHelp,
+      (value: string) => {
+        const input = value.trim();
+        const score = Number(input);
+        if (
+          !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input) ||
+          !Number.isFinite(score) ||
+          score < 0 ||
+          score > 100
+        ) {
+          throw new InvalidArgumentError("Expected a decimal number from 0 to 100.");
+        }
+        return score;
+      },
+      70
+    )
     .option("--json", config.jsonHelp)
     .option("-m, --max-files <number>", "Maximum files to scan")
     .option("--keep-temp", "Keep temporary clone directory")
@@ -343,10 +360,7 @@ function registerScanCommand(config: {
       await config.run(repoUrl, {
         branch,
         check: opts.check || false,
-        minScore:
-          config.name === "scan" && opts.baseline !== undefined
-            ? Number(opts.minScore || "70")
-            : parseInt(opts.minScore || "70", 10),
+        minScore: opts.minScore ?? 70,
         json: opts.json || false,
         maxFiles:
           config.name === "scan" && opts.baseline !== undefined
