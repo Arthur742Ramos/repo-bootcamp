@@ -720,6 +720,8 @@ corpus, including absolute local Git repository paths and pinned commit SHAs.
 ### Publishing a Generated Kit
 
 Use the publish command to inspect or apply generated files to a clean checkout.
+Apply requires a clean, full checkout. It refuses untracked changes and any index entry marked assume-unchanged or skip-worktree, including sparse checkouts with skipped entries.
+Existing kit destinations must be regular, non-hard-linked files tracked under the exact output name. Destinations ignored by Git are refused unless already tracked. These checks run before creating a branch or copying files.
 It previews the exact branch, files, and commit by default:
 
 ```bash
