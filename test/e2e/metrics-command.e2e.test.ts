@@ -84,15 +84,15 @@ describe("metrics command", () => {
     expect(parsed.testFiles).toBeGreaterThan(0);
   }, 60_000);
 
-  it("supports the --check gate (passes with a low minimum, fails with an impossible one)", async () => {
+  it("supports the --check gate (passes with a low minimum, fails below a valid higher one)", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-metrics-e2e-"));
     tempDirs.push(tempDir);
-    const repoPath = await createRepo(tempDir, FILES);
+    const repoPath = await createRepo(tempDir, { "src/index.ts": FILES["src/index.ts"] });
 
     const passing = await runCli(["metrics", repoPath, "--check", "--min-score", "0"]);
     expect(passing.exitCode).toBe(0);
 
-    const failing = await runCli(["metrics", repoPath, "--check", "--min-score", "101"]);
+    const failing = await runCli(["metrics", repoPath, "--check", "--min-score", "100"]);
     expect(failing.exitCode).toBe(1);
     expect(`${failing.stdout}\n${failing.stderr}`).toContain("below the required minimum");
   }, 60_000);
