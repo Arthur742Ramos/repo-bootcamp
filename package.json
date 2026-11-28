@@ -163,7 +163,7 @@
     "express-rate-limit": "^8.7.4",
     "helmet": "^8.3.0",
     "js-yaml": "5.5.0",
-    "ora": "^9.4.1",
+    "ora": "^10.0.0",
     "picomatch": "4.0.7",
     "zod": "^4.6.7"
   },
