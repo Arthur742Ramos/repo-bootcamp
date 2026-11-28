@@ -10,7 +10,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import yaml from "js-yaml";
+import { load } from "js-yaml";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), "utf-8");
@@ -104,7 +104,7 @@ check(
 // --- .nvmrc must name a supported line, matching engines/CI (not EOL Node 18). ---
 const nvmrcMajor = majorOf(read(".nvmrc").trim());
 check(nvmrcMajor === 24, `.nvmrc (${nvmrcMajor}) must select the default Node 24 line`);
-const ci = yaml.load(read(".github/workflows/ci.yml"));
+const ci = load(read(".github/workflows/ci.yml"));
 const testVersions = ci.jobs?.test?.strategy?.matrix?.["node-version"]?.map(String) ?? [];
 check(
   testVersions.includes(minimumNode) && testVersions.includes("24"),
@@ -119,7 +119,7 @@ check(
   "packed-runtime CI must install at the exact minimum"
 );
 for (const workflow of ["onboarding-quality.yml", "release.yml"]) {
-  const document = yaml.load(read(`.github/workflows/${workflow}`));
+  const document = load(read(`.github/workflows/${workflow}`));
   for (const [name, job] of Object.entries(document.jobs ?? {})) {
     const setup = job.steps?.find((step) => step.uses?.startsWith("actions/setup-node@"));
     if (setup)

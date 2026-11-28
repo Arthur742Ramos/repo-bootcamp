@@ -604,6 +604,27 @@ describe("parseTaskfile", () => {
     ]);
   });
 
+  it("retains scalar spellings and honors ordered merge sources", () => {
+    const tasks = parseTaskfile(`x-first: &first {desc: 001, internal: false}
+x-second: &second {desc: ignored, internal: true}
+tasks:
+  0123:
+    <<: [*first, *second]
+  on:
+    !!merge "<<": *second
+    internal: false
+    desc: 1e3
+  literal:
+    "<<": *second
+    desc: null
+`);
+    expect(tasks.map(({ name, description }) => ({ name, description }))).toEqual([
+      { name: "0123", description: "001" },
+      { name: "on", description: "1e3" },
+      { name: "literal", description: "null" },
+    ]);
+  });
+
   it("omits private helpers in block and flow mappings", () => {
     const tasks = parseTaskfile(`tasks:
   build:
@@ -735,12 +756,12 @@ describe("parseDockerCompose", () => {
   on:
     image: nginx
     init: !!bool true
-    scale: !!int 2
+    scale: !!int 0123
     cpus: !!float 1.5
     command: !!binary ZWNobyBvaw==
     entrypoint: !!null null
     x-date: !!timestamp 2026-01-01
-    x-tags: !!set {development: null}
+    x-tags: !!set {development: null, production: ~, test: "NULL", empty: ""}
     x-pairs: !!pairs [{key: value}]
     x-ordered: !!omap [{key: value}]
   absent: !!null null
@@ -749,8 +770,12 @@ describe("parseDockerCompose", () => {
   date: !!timestamp 2026-01-01
   pairs: !!pairs [{image: nginx}]
   ordered: !!omap [{image: nginx}]
+  0123: !!map {image: nginx}
 `);
-    expect(tasks.map((task) => task.command)).toEqual(["docker compose up on"]);
+    expect(tasks.map((task) => task.command)).toEqual([
+      "docker compose up on",
+      "docker compose up 0123",
+    ]);
     // This Compose compatibility extension does not expand Taskfile's tag set.
     expect(parseTaskfile("tasks: {helper: {internal: !!bool true}}")).toEqual([]);
   });
@@ -832,6 +857,7 @@ services:
       "services: !!js/function 'function () {}'",
       "services: {web: !custom {image: nginx}}",
       "services: {web: {init: !!bool invalid}}",
+      "services: {web: {x-tags: !!set {development: non-null}}}",
       "services: {web: !!int {image: nginx}}",
       "services: !!timestamp 2026-01-01",
       "services: !!binary aGVsbG8=",
