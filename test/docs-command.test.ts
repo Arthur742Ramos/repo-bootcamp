@@ -84,7 +84,7 @@ describe("runDocsCommand", () => {
       filesModified: 1,
       results: [{ file: "README.md", changes: ["added React"] }],
     });
-    await runDocsCommand("https://github.com/test/repo", { fix: true });
+    await runDocsCommand("./repo", { fix: true });
     expect(mockFix).toHaveBeenCalled();
   });
 

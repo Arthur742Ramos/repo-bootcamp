@@ -614,7 +614,8 @@ bootcamp docs ./my-repo --check
 
 Flags version mismatches, undocumented frameworks/prerequisites, CLI drift, and
 broken badges. Pair `--check` with `--fix` to apply available repairs, then fail
-the gate only if issues remain.
+the gate only if issues remain. `--fix` requires a local checkout so repairs are
+saved. Omit `--fix` to analyze a GitHub URL.
 
 ### Combined Scan
 
@@ -1332,7 +1333,7 @@ A manager-only exception applies when the explicitly supplied outer repository d
 
 | Command                        | Description                                                                                                   |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `bootcamp docs <url>`          | Analyze documentation drift (`--check`, `--fix`)                                                              |
+| `bootcamp docs <repo>`         | Analyze documentation drift (`--check`, local `--fix`)                                                        |
 | `bootcamp scan <url>`          | Combined health + metrics + security dashboard from one scan (`--json`, `--check`, `--min-score`)             |
 | `bootcamp health <url>`        | Score onboarding-readiness (`--json`, `--check`, `--min-score`)                                               |
 | `bootcamp metrics <url>`       | Report codebase metrics & approachability (`--json`, `--check`, `--min-score`)                                |

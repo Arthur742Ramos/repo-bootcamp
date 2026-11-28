@@ -56,6 +56,13 @@ describe("docs command", () => {
     tempDirs.length = 0;
   });
 
+  it("rejects repair of a GitHub URL and points to a local checkout", async () => {
+    const result = await runCli(["docs", "https://github.com/owner/fixture", "--fix", "--check"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("requires a local checkout");
+    expect(result.stdout).not.toContain("Cloning repository");
+  }, 90_000);
+
   it("detects stale docs and fixes them through the real CLI process", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-docs-e2e-"));
     tempDirs.push(tempDir);
