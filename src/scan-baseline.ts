@@ -7,6 +7,7 @@ export const MAX_BASELINE_BYTES = 8 * 1024 * 1024;
 export const SCAN_MEASURES = ["health", "metrics", "security", "onboardingRisk"] as const;
 export type ScanMeasure = (typeof SCAN_MEASURES)[number];
 type HealthStatus = "pass" | "warn" | "fail";
+const HEALTH_STATUS_RANK: Record<HealthStatus, number> = { pass: 0, warn: 1, fail: 2 };
 export interface ScanMetadata {
   schemaVersion: number;
   analyzerVersion: string;
@@ -32,6 +33,9 @@ export interface ScanComparison {
     exceedsTolerance: boolean;
   }[];
   healthChanges: { id: string; label: string; before: HealthStatus; after: HealthStatus }[];
+  /** Reports worsening readiness independently of numeric score tolerance. */
+  readinessRegressed: boolean;
+  /** Numeric regression only, for compatibility with existing consumers. */
   regressed: boolean;
 }
 
@@ -177,8 +181,13 @@ export function compareScanSnapshots(
     maxRegression,
     scores,
     healthChanges,
+    readinessRegressed: healthChanges.some(isReadinessRegression),
     regressed: scores.some((entry) => entry.exceedsTolerance),
   };
+}
+
+function isReadinessRegression(change: { before: HealthStatus; after: HealthStatus }): boolean {
+  return HEALTH_STATUS_RANK[change.after] > HEALTH_STATUS_RANK[change.before];
 }
 
 /** Baseline labels are external data; prevent terminal control-sequence injection. */
@@ -217,7 +226,15 @@ export function formatScanComparison(comparison: ScanComparison): string {
   lines.push("Changed readiness checks:");
   if (!comparison.healthChanges.length) lines.push("  No readiness check statuses changed.");
   for (const check of comparison.healthChanges)
-    lines.push("  " + terminalText(check.label) + ": " + check.before + " -> " + check.after);
+    lines.push(
+      "  " +
+        terminalText(check.label) +
+        ": " +
+        check.before +
+        " -> " +
+        check.after +
+        (isReadinessRegression(check) ? " REGRESSION" : "")
+    );
   lines.push(
     "Scores are deterministic heuristics, not a security audit. File-limit sampling can affect comparisons."
   );

@@ -143,6 +143,7 @@ describe("direction-aware scan comparisons", () => {
     const result = compareScanSnapshots(snapshot(), snapshot());
     expect(result.regressed).toBe(false);
     expect(result.healthChanges).toEqual([]);
+    expect(result.readinessRegressed).toBe(false);
     expect(result.scores.map((item) => item.delta)).toEqual([0, 0, 0, 0]);
     expect(formatScanComparison(result)).toContain("No readiness check statuses changed");
   });
@@ -164,21 +165,25 @@ describe("direction-aware scan comparisons", () => {
     current.health.checks[1].status = "pass";
     const result = compareScanSnapshots(snapshot(), current);
     expect(result.regressed).toBe(false);
+    expect(result.readinessRegressed).toBe(false);
     expect(result.healthChanges).toEqual([
       { id: "tests", label: "Tests", before: "warn", after: "pass" },
     ]);
   });
-  it("reports status deterioration even without a numeric score change", () => {
+  it.each([
+    ["pass", "warn"],
+    ["pass", "fail"],
+    ["warn", "fail"],
+  ] as const)("reports %s to %s even when all numeric scores stay unchanged", (before, after) => {
+    const base = snapshot();
+    base.health.checks[0].status = before;
     const current = snapshot();
-    current.health.checks[0].status = "fail";
-    const result = compareScanSnapshots(snapshot(), current);
-    expect(result.healthChanges[0]).toEqual({
-      id: "readme",
-      label: "README",
-      before: "pass",
-      after: "fail",
-    });
+    current.health.checks[0].status = after;
+    const result = compareScanSnapshots(base, current);
+    expect(result.healthChanges[0]).toEqual({ id: "readme", label: "README", before, after });
     expect(result.regressed).toBe(false);
+    expect(result.readinessRegressed).toBe(true);
+    expect(formatScanComparison(result)).toContain(`README: ${before} -> ${after} REGRESSION`);
   });
   it("matches checks by id, not order", () => {
     const current = snapshot();

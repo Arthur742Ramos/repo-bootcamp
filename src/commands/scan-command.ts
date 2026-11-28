@@ -26,6 +26,8 @@ export interface ScanCommandOptions {
   baseline?: string;
   /** Maximum per-score deterioration allowed by --check with --baseline. */
   maxRegression?: number;
+  /** With --baseline and --check, fail if any readiness check worsens. */
+  checkReadiness?: boolean;
   /** Emit the combined report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero when the lowest of the three scores is below `minScore`. */
@@ -176,6 +178,7 @@ function printReport(
  * `--min-score`; onboarding risk is shown but, being lower-is-better, is not
  * part of the absolute gate. With --baseline, --check also gates deterioration
  * in all four scores, respecting the lower-is-better onboarding-risk direction.
+ * Add --check-readiness to gate individual readiness status deterioration too.
  */
 export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions): Promise<void> {
   const minScore = finiteOr(opts.minScore, 70);
@@ -183,6 +186,9 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
   const metadata = { schemaVersion: SCAN_SCHEMA_VERSION, analyzerVersion: pkg.version, maxFiles };
   let baseline: ScanSnapshot | undefined;
   try {
+    if (opts.checkReadiness && (!opts.baseline || !opts.check)) {
+      throw new Error("--check-readiness requires both --baseline and --check.");
+    }
     if (opts.maxRegression !== undefined && (!opts.baseline || !opts.check)) {
       throw new Error("--max-regression requires both --baseline and --check.");
     }
@@ -266,9 +272,14 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
       if (comparison) console.log(formatScanComparison(comparison));
     }
 
-    if (opts.check && comparison?.regressed) {
-      if (!opts.json)
-        console.error(chalk.red("Scan scores regressed beyond the allowed tolerance."));
+    const scoreRegressed = opts.check && comparison?.regressed;
+    const readinessRegressed = opts.checkReadiness && comparison?.readinessRegressed;
+    if (scoreRegressed || readinessRegressed) {
+      if (!opts.json) {
+        if (scoreRegressed)
+          console.error(chalk.red("Scan scores regressed beyond the allowed tolerance."));
+        if (readinessRegressed) console.error(chalk.red("One or more readiness checks regressed."));
+      }
       return 1;
     }
 
