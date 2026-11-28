@@ -16,7 +16,7 @@
  *   bootcamp --web
  */
 
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
 import { realpathSync } from "fs";
 import { resolve } from "path";
@@ -54,6 +54,7 @@ import { getFlagValue, hasFlag } from "./utils.js";
 import pkg from "../package.json" with { type: "json" };
 
 const VERSION = pkg.version;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const program = new Command();
 
@@ -257,7 +258,7 @@ interface InitActionOptions {
 
 interface CachePruneActionOptions {
   [key: string]: unknown;
-  maxAge?: string;
+  maxAge?: number;
 }
 
 interface CacheListActionOptions {
@@ -925,13 +926,31 @@ const cacheCommand = program.command("cache").description("Manage the analysis c
 cacheCommand
   .command("prune")
   .description("Remove cache entries older than a given age")
-  .option("--max-age <days>", "Maximum age in days", "7")
+  .option(
+    "--max-age <days>",
+    "Maximum age in days (nonnegative; fractions allowed)",
+    (value) => {
+      const input = value.trim();
+      const decimal = /^\+?(\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.exec(input);
+      const days = Number(input);
+      if (
+        !decimal ||
+        !Number.isFinite(days * MS_PER_DAY) ||
+        // A positive age that underflows to zero must not become a full prune.
+        (days === 0 && /[1-9]/.test(decimal[1]))
+      ) {
+        throw new InvalidArgumentError("Expected a finite, nonnegative number of days.");
+      }
+      return days;
+    },
+    7
+  )
   .action(async (rawOpts) => {
     const opts = getActionOptions<CachePruneActionOptions>(
       rawOpts as Command | CachePruneActionOptions
     );
-    const days = parseFloat(opts.maxAge || "7");
-    const maxAgeMs = days * 24 * 60 * 60 * 1000;
+    const days = opts.maxAge ?? 7;
+    const maxAgeMs = days * MS_PER_DAY;
     console.log(chalk.dim(`Pruning cache entries older than ${days} day(s)...`));
     const pruned = await pruneCache(maxAgeMs);
     console.log(chalk.green(`Pruned ${pruned} cache file(s) from ${getCacheDir()}`));

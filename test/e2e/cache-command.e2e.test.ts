@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, rm, utimes, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -49,6 +49,40 @@ describe("cache commands", () => {
     const remainingAfterClear = await readdir(cacheDir);
     expect(remainingAfterClear).toEqual([]);
   }, 90_000);
+
+  it.each(["-1", "7days", "1e308", "1e-400"])(
+    "rejects invalid --max-age=%s without touching cache entries",
+    async (maxAge) => {
+      const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-cache-age-e2e-"));
+      tempDirs.push(tempDir);
+
+      const homeDir = join(tempDir, "home");
+      const cacheDir = join(homeDir, ".cache", "repo-bootcamp");
+      await mkdir(cacheDir, { recursive: true });
+
+      const staleFile = join(cacheDir, "stale-entry.json");
+      const freshFile = join(cacheDir, "fresh-entry.json");
+      const stale = '{"stale":true}';
+      const fresh = '{"fresh":true}';
+      await writeFile(staleFile, stale, "utf-8");
+      await writeFile(freshFile, fresh, "utf-8");
+      const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+      await utimes(staleFile, tenDaysAgo, tenDaysAgo);
+
+      const result = await runCli(
+        ["cache", "prune", `--max-age=${maxAge}`],
+        { HOME: homeDir },
+        60_000,
+        tempDir
+      );
+      expect(result.exitCode, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain("finite, nonnegative number of days");
+      expect(result.stdout).not.toContain("Pruned");
+      expect(await readFile(staleFile, "utf-8")).toBe(stale);
+      expect(await readFile(freshFile, "utf-8")).toBe(fresh);
+    },
+    90_000
+  );
 
   it("lists cache entries with metadata and supports --json output", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-cache-list-e2e-"));

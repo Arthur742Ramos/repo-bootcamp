@@ -1256,6 +1256,9 @@ bootcamp cache prune --max-age 14
 bootcamp cache clear
 ```
 
+`--max-age` accepts finite, nonnegative days, including fractions such as `0.5`.
+Invalid values fail without removing any files.
+
 Bootcamp reuses the deps/security/impact analysis phases between runs; manage
 that cache here, or bypass it for a single run with `--no-cache`. `bootcamp
 cache ls` is an alias for `list`. Changing `--subdir`, `--exclude`, or `--max-files`
