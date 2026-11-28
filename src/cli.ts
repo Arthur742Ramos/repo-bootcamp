@@ -136,7 +136,7 @@ interface RadarActionOptions {
   [key: string]: unknown;
   branch?: string;
   check?: boolean;
-  maxRisk?: string;
+  maxRisk?: number;
   json?: boolean;
   maxFiles?: string;
   keepTemp?: boolean;
@@ -697,8 +697,15 @@ program
   .option("--check", "Exit with code 1 if the onboarding-risk score exceeds --max-risk (for CI)")
   .option(
     "--max-risk <score>",
-    "Maximum acceptable onboarding-risk score for --check (0-100)",
-    "50"
+    "Maximum acceptable onboarding-risk score for --check (integer 0-100)",
+    (value: string) => {
+      const score = Number(value);
+      if (!/^\d+$/.test(value) || score > 100) {
+        throw new InvalidArgumentError("Expected a whole number from 0 to 100.");
+      }
+      return score;
+    },
+    50
   )
   .option("--json", "Output the radar report as JSON for machine consumption")
   .option("-m, --max-files <number>", "Maximum files to scan")
@@ -714,7 +721,7 @@ program
     await runRadarCommand(repoUrl, {
       branch,
       check: opts.check || false,
-      maxRisk: parseInt(opts.maxRisk || "50", 10),
+      maxRisk: opts.maxRisk,
       json: opts.json || false,
       maxFiles: parseInt(maxFiles, 10),
       keepTemp: opts.keepTemp || false,
