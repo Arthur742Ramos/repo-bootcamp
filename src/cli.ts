@@ -236,6 +236,7 @@ interface StylesActionOptions {
 interface ScanActionOptions {
   baseline?: string;
   maxRegression?: string;
+  checkReadiness?: boolean;
   [key: string]: unknown;
   branch?: string;
   check?: boolean;
@@ -294,6 +295,7 @@ function isNegativeOptionEnabled(
 interface ScanRunnerOptions {
   baseline?: string;
   maxRegression?: number;
+  checkReadiness?: boolean;
   branch: string;
   check: boolean;
   minScore: number;
@@ -353,6 +355,7 @@ function registerScanCommand(config: {
         verbose: opts.verbose || false,
         ...(config.name === "scan" && {
           ...(opts.baseline !== undefined && { baseline: opts.baseline }),
+          ...(opts.checkReadiness && { checkReadiness: true }),
           ...(opts.maxRegression !== undefined && {
             maxRegression: opts.maxRegression.trim() ? Number(opts.maxRegression) : NaN,
           }),
@@ -368,6 +371,10 @@ function registerScanCommand(config: {
       .option(
         "--max-regression <points>",
         "Allowed score deterioration, 0-100 (requires --baseline and --check; default 0)"
+      )
+      .option(
+        "--check-readiness",
+        "Fail when any readiness check worsens (requires --baseline and --check)"
       );
   }
 }

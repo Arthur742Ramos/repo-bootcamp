@@ -652,13 +652,18 @@ bootcamp scan ./my-repo --baseline ./onboarding-baseline.json --check --min-scor
 
 # Allow at most 3 points of deterioration per score; retain machine-readable output
 bootcamp scan ./my-repo --baseline ./onboarding-baseline.json --check --max-regression 3 --json
+
+# Also fail when any individual readiness check gets worse
+bootcamp scan ./my-repo --baseline ./onboarding-baseline.json --check --check-readiness
 ```
 
 The tolerance is inclusive: a 3-point decline passes at 3, but a larger decline
 fails. Health, approachability and security regress when their scores decrease;
-onboarding risk regresses when it increases. Readiness status changes are shown
-for context; they do not independently fail the gate. Without `--check`, comparison
-is informational. `--max-regression` requires both `--baseline` and `--check` and
+onboarding risk regresses when it increases. By default, readiness check changes
+are informational. Add `--check-readiness` with both `--baseline` and `--check` to
+fail if any individual check worsens (pass to warn/fail, or warn to fail), even
+if its change is offset by other improvements or the numeric changes are within
+tolerance. Without `--check`, comparison is informational. `--max-regression` requires both `--baseline` and `--check` and
 accepts finite values from 0 to 100 (default 0). Use `--min-score 0` when only the
 regression gate is wanted.
 
@@ -666,7 +671,9 @@ JSON reports include `metadata` (schema version, analyzer release version, scan
 limit) and add `comparison` when a baseline is supplied. Each compared score has
 `before`, `after`, signed `delta`, nonnegative `regression` and
 `exceedsTolerance`; `comparison.regressed` summarizes the regression gate, not the
-absolute floor. Baselines must be regular UTF-8 JSON files no larger than 8 MiB,
+absolute floor. `comparison.readinessRegressed` reports whether any readiness
+check worsened, whether or not the readiness gate is enabled. Baselines must
+be regular UTF-8 JSON files no larger than 8 MiB,
 produced by the same analyzer release with the same `--max-files` setting and health
 check catalog. Old reports without metadata, malformed files and incompatible
 baselines are rejected rather than silently compared. Regenerate baselines after
