@@ -4,6 +4,8 @@
  */
 
 import { cosmiconfig } from "cosmiconfig";
+import { binaryTag, loadAll, mergeTag, omapTag, pairsTag, timestampTag } from "js-yaml";
+import { v4SetTag, V4_SCALAR_SCHEMA } from "./yaml-schemas.js";
 import { TypeScriptLoader } from "cosmiconfig-typescript-loader";
 import { isAbsolute, join } from "path";
 import { pathToFileURL } from "url";
@@ -181,6 +183,22 @@ export interface BootcampConfig {
   };
 }
 
+// v5's default loader no longer resolves merge keys or these data tags.
+const CONFIG_YAML_SCHEMA = V4_SCALAR_SCHEMA.withTags(
+  mergeTag,
+  timestampTag,
+  binaryTag,
+  omapTag,
+  pairsTag,
+  v4SetTag
+);
+
+function loadYamlConfig(_file: string, content: string): unknown {
+  const documents = loadAll(content, { schema: CONFIG_YAML_SCHEMA });
+  if (documents.length > 1) throw new Error("Expected a single YAML config document");
+  return documents[0];
+}
+
 /**
  * Load configuration from .bootcamprc / bootcamp.config.* files
  */
@@ -201,6 +219,9 @@ export async function loadConfig(configPath?: string): Promise<BootcampConfig | 
     ],
     loaders: {
       ".ts": TypeScriptLoader(),
+      ".yaml": loadYamlConfig,
+      ".yml": loadYamlConfig,
+      noExt: loadYamlConfig,
     },
   });
 

@@ -181,6 +181,52 @@ describe("Template Packs + Plugin System", () => {
       }
     });
 
+    it.each([".bootcamprc", ".bootcamprc.yaml", ".bootcamprc.yml"])(
+      "keeps YAML merge defaults in %s",
+      async (filename) => {
+        const dir = await mkdtemp(join(tmpdir(), "bootcamp-config-yaml-"));
+        const configPath = join(dir, filename);
+        try {
+          await writeFile(
+            configPath,
+            `shared: &shared
+  audience: sre
+  maxFiles: 0b101010
+  focus: architecture
+defaults:
+  <<: *shared
+  focus: onboarding
+`,
+            "utf-8"
+          );
+          expect((await loadConfig(configPath))?.defaults).toEqual({
+            audience: "sre",
+            maxFiles: 42,
+            focus: "onboarding",
+          });
+          await writeFile(configPath, "style: oss\n---\nstyle: minimal\n", "utf-8");
+          expect(await loadConfig(configPath)).toBeNull();
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+      }
+    );
+
+    it("requires actual nulls in YAML config sets, unlike Compose's string-preserving parser", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "bootcamp-config-yaml-set-"));
+      const configPath = join(dir, ".bootcamprc.yaml");
+      try {
+        await writeFile(configPath, "style: oss\ntags: !!set {development: null, test: ~}\n");
+        expect(await loadConfig(configPath)).toMatchObject({ style: "oss" });
+        for (const scalar of ['"null"', '"NULL"', '""']) {
+          await writeFile(configPath, `style: oss\ntags: !!set {development: ${scalar}}\n`);
+          expect(await loadConfig(configPath), scalar).toBeNull();
+        }
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
     it("loads bootcamp.config.ts files", async () => {
       const dir = await mkdtemp(join(tmpdir(), "bootcamp-config-ts-"));
       const configPath = join(dir, "bootcamp.config.ts");

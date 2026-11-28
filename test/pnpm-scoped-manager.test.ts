@@ -176,6 +176,20 @@ describe("proven original-root pnpm manager context", () => {
     await writeFile(join(child, "package.json"), "malformed");
     expect((await scoped(root)).stack.packageManager).toBe("npm");
   });
+  it("preserves plain scalar typing and permits the same spelling when quoted", async () => {
+    const { root } = await setup();
+    const workspace = join(root, "pnpm-workspace.yaml");
+    for (const scalar of ["False", "0123", "0b01", "+0x01", "-0o01", "1e3", "~"]) {
+      await writeFile(workspace, `packages: ["packages/*", ${scalar}]\n`);
+      expect((await scoped(root)).stack.packageManager, scalar).toBe("npm");
+
+      await writeFile(workspace, `packages: ["packages/*", "${scalar}"]\n`);
+      expect((await scoped(root)).stack.packageManager, scalar).toBe("pnpm");
+    }
+
+    await writeFile(workspace, 'root: &root {packages: ["packages/*"]}\n<<: *root\n');
+    expect((await scoped(root)).stack.packageManager).toBe("npm");
+  });
   it("accepts root lock evidence while root explicit npm still wins, and YAML/JSON-only do not suffice", async () => {
     const { root } = await setup();
     await writeFile(join(root, "package.json"), "{}");

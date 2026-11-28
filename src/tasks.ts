@@ -19,7 +19,19 @@
  */
 
 import { hasContainedFile, readContainedFile } from "./fs-safe.js";
-import yaml, { FAILSAFE_SCHEMA, load, Type } from "js-yaml";
+import {
+  FAILSAFE_SCHEMA,
+  binaryTag,
+  boolCoreTag,
+  floatCoreTag,
+  intCoreTag,
+  load,
+  mergeTag,
+  nullCoreTag,
+  omapTag,
+  pairsTag,
+  timestampTag,
+} from "js-yaml";
 import type { Command } from "./types.js";
 import { readdir } from "fs/promises";
 import { publicJustRecipes } from "./just-recipes.js";
@@ -30,6 +42,7 @@ import { pythonScriptDeclarations } from "./python-script-declarations.js";
 import { hasCargoTasks } from "./cargo-tasks.js";
 import { packageScriptCommand } from "./package-script-command.js";
 import { walkRepositoryFiles } from "./scan-walk.js";
+import { composeSetTag } from "./yaml-schemas.js";
 
 /** Coarse grouping used for report sections and getting-started ordering. */
 export type TaskCategory =
@@ -278,35 +291,21 @@ export function parseJustfile(content: string): DiscoveredTask[] {
   }));
 }
 
-// Keep scalar names/descriptions as strings while supporting standard YAML
-// merge keys. Broader YAML tags (including executable/custom types) are rejected.
-const TASK_YAML_SCHEMA = FAILSAFE_SCHEMA.extend({
-  implicit: [
-    new Type("tag:yaml.org,2002:merge", {
-      kind: "scalar",
-      resolve: (value) => value === "<<" || value === null,
-    }),
-  ],
-});
-// js-yaml exposes its built-in types, but @types/js-yaml omits that public export.
-const yamlTypes = (yaml as typeof yaml & { types: Record<string, Type> }).types;
-// A standard set contains null values. The string-preserving schema leaves
-// spelled nulls as strings, so accept those spellings within this tag only.
-const composeSetType = new Type("tag:yaml.org,2002:set", {
-  kind: "mapping",
-  resolve: (value) =>
-    value === null ||
-    (isMapping(value) &&
-      Object.values(value).every(
-        (entry) => entry === null || (typeof entry === "string" && /^(?:~|null)?$/i.test(entry))
-      )),
-  construct: (value) => value ?? {},
-});
-// Standard explicit data tags are valid Compose YAML. Keep implicit names as
-// strings and leave Taskfile's schema unchanged; custom tags remain rejected.
-const COMPOSE_YAML_SCHEMA = TASK_YAML_SCHEMA.extend({
-  explicit: [...Object.values(yamlTypes), composeSetType],
-});
+// Keep untagged scalar names/descriptions as strings while supporting YAML
+// merge keys. Do not load arbitrary/custom tags.
+const TASK_YAML_SCHEMA = FAILSAFE_SCHEMA.withTags(mergeTag);
+
+// Compose accepts standard explicit tags in addition to Failsafe and merge.
+// Disabling implicit resolution preserves names such as on and 0123.
+const COMPOSE_YAML_SCHEMA = TASK_YAML_SCHEMA.withTags(
+  [boolCoreTag, intCoreTag, floatCoreTag, nullCoreTag, binaryTag, timestampTag].map((tag) => ({
+    ...tag,
+    implicit: false,
+  })),
+  omapTag,
+  pairsTag,
+  composeSetTag
+);
 function isMapping(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object") return false;
   const prototype = Object.getPrototypeOf(value);

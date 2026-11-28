@@ -1,13 +1,14 @@
 import { createHash } from "crypto";
 import { lstat, realpath } from "fs/promises";
 import { join, relative, sep } from "path";
-import { JSON_SCHEMA, load } from "js-yaml";
+import { load } from "js-yaml";
 import picomatch from "picomatch";
 
 import { hasContainedFile, readContainedFile } from "./fs-safe.js";
 import { createFileExclusionMatcher } from "./scan-walk.js";
 import { detectPackageManager, type PackageManager } from "./tasks.js";
 import { isPathInsideDir } from "./utils.js";
+import { V4_SCALAR_SCHEMA } from "./yaml-schemas.js";
 
 interface ScopedManagerOptions {
   /** Explicit original input/clone boundary, never inferred from ancestors. */
@@ -122,7 +123,7 @@ export async function resolveScopedPackageManager({
     const rootManager = await detectPackageManager(root);
     if (rootManager !== "pnpm") return fallback;
     const yaml: unknown = load(await readContainedFile(root, "pnpm-workspace.yaml"), {
-      schema: JSON_SCHEMA,
+      schema: V4_SCALAR_SCHEMA,
     });
     const patterns = object(yaml) ? workspacePatterns(yaml.packages) : null;
     if (!patterns) return fallback;

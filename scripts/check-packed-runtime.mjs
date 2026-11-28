@@ -66,8 +66,10 @@ try {
   assert.equal(JSON.parse(cli("deps", selected, "--json")).runtime[0].name, "fixture");
   const config = join(fixture, "bootcamp.config.json");
   const tsConfig = join(fixture, "bootcamp.config.ts");
+  const yamlConfig = join(fixture, ".bootcamprc.yaml");
   writeFileSync(config, JSON.stringify({ defaults: { style: "minimal" } }));
   writeFileSync(tsConfig, 'export default { defaults: { style: "startup" } };\n');
+  writeFileSync(yamlConfig, "shared: &shared {style: academic}\ndefaults: {<<: *shared}\n");
   execFileSync(
     process.execPath,
     [
@@ -81,12 +83,13 @@ try {
     assert.equal(typeof api.runParallelAnalysis, 'function');
     assert.equal((await loadConfig(${JSON.stringify(config)}))?.defaults?.style, 'minimal');
     assert.equal((await loadConfig(${JSON.stringify(tsConfig)}))?.defaults?.style, 'startup');
+    assert.equal((await loadConfig(${JSON.stringify(yamlConfig)}))?.defaults?.style, 'academic');
   `,
     ],
     { cwd: installation, env, encoding: "utf8", timeout: 30_000 }
   );
   console.log(
-    `Packed runtime smoke passed on ${process.version}: CLI, API, JSON and TypeScript configuration.`
+    `Packed runtime smoke passed on ${process.version}: CLI, API, and JSON, TypeScript and YAML configuration.`
   );
 } finally {
   rmSync(fixture, { recursive: true, force: true });
