@@ -75,6 +75,18 @@ describe("CLI option routing past root-command flag collisions", () => {
     }
   );
 
+  it.each([
+    [[], 30],
+    [["--watch-interval", "1"], 1],
+    [["--watch-interval=2147483"], 2147483],
+  ] as const)("routes watch interval options %j as seconds", async (args, seconds) => {
+    await runArgv(["./repo", "--watch", ...args]);
+    expect(runMainCommand).toHaveBeenCalledWith(
+      "./repo",
+      expect.objectContaining({ watch: true, watchInterval: seconds })
+    );
+  });
+
   it("advertises scoped preflight in help and generated completion specs", async () => {
     const { collectCompletionSpec } = await import("../src/completion.js");
     const command = program.commands.find((command) => command.name() === "preflight")!;
