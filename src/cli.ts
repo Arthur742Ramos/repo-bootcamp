@@ -86,7 +86,7 @@ interface MainActionOptions {
   cache?: boolean;
   noCache?: boolean;
   watch?: boolean;
-  watchInterval?: string;
+  watchInterval?: number;
   watchForce?: boolean;
   repoPrompts?: string;
   exclude?: string[];
@@ -432,7 +432,19 @@ program
     "Restrict analysis to a sub-path of the repository (e.g. a monorepo package)"
   )
   .option("-w, --watch", "Watch mode: re-run analysis when target repo gets new commits")
-  .option("--watch-interval <seconds>", "Polling interval for watch mode in seconds", "30")
+  .option(
+    "--watch-interval <seconds>",
+    "Polling interval for watch mode in whole seconds (1–2147483)",
+    (value: string) => {
+      // Node clamps delays above the signed 32-bit millisecond limit to 1 ms.
+      const seconds = Number(value);
+      if (!/^\d+$/.test(value) || seconds < 1 || seconds > 2_147_483) {
+        throw new InvalidArgumentError("Expected a whole number of seconds from 1 to 2147483.");
+      }
+      return seconds;
+    },
+    30
+  )
   .option("--watch-force", "Allow destructive git reset --hard fallback in watch mode")
   .action(async (repoUrl: string, rawOpts, command: Command) => {
     const opts = getActionOptions<MainActionOptions>(rawOpts as Command | MainActionOptions);
@@ -464,7 +476,7 @@ program
       fullClone: opts.fullClone || false,
       noCache: isNegativeOptionEnabled(opts, "noCache", "cache"),
       watch: opts.watch || false,
-      watchInterval: parseInt(opts.watchInterval || "30", 10),
+      watchInterval: opts.watchInterval ?? 30,
       watchForce: opts.watchForce || false,
       repoPrompts: opts.repoPrompts,
       exclude: opts.exclude,
