@@ -108,6 +108,44 @@ describe("scan command", () => {
     }
   );
 
+  it("uses the parsed scan limit for attached, repeated, and leading flags", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-scan-limit-e2e-"));
+    tempDirs.push(tempDir);
+    const repoPath = await createRepo(tempDir, FILES);
+
+    for (const [args, limit] of [
+      [["scan", repoPath], 500],
+      [["scan", repoPath, "-m3"], 3],
+      [["scan", repoPath, "-m2", "--max-files=4"], 4],
+      [["--max-files=4", "scan", repoPath, "-m2"], 2],
+      [["scan", repoPath, "--max-files=9007199254740991"], Number.MAX_SAFE_INTEGER],
+    ] as const) {
+      const result = await runCli([...args, "--json"]);
+      expect(result.exitCode, args.join(" ")).toBe(0);
+      const report = JSON.parse(result.stdout);
+      expect(report.metadata.maxFiles).toBe(limit);
+      expect(report.filesScanned).toBeLessThanOrEqual(limit);
+    }
+  });
+
+  it("rejects explicit malformed, zero, or unsafe file limits before any command work", async () => {
+    for (const args of [
+      ["scan", ".", "--max-files="],
+      ["scan", ".", "--max-files=0"],
+      ["metrics", ".", "-m3junk"],
+      ["radar", ".", "--max-files=-1"],
+      ["security", ".", "--max-files=2.5"],
+      ["owners", ".", "--max-files=9007199254740992"],
+      [".", "--max-files=NaN"],
+      ["scan", ".", "--baseline", "missing.json", "--max-files=2junk"],
+    ]) {
+      const result = await runCli(args);
+      expect(result.exitCode, args.join(" ")).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Expected a positive safe integer.");
+    }
+  });
+
   it("does not round a fractional minimum down before comparing it to the score", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-scan-e2e-"));
     tempDirs.push(tempDir);

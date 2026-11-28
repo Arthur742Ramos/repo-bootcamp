@@ -65,7 +65,7 @@ interface MainActionOptions {
   audience?: string;
   output?: string;
   format?: string;
-  maxFiles?: string;
+  maxFiles?: number;
   clone?: boolean;
   noClone?: boolean;
   verbose?: boolean;
@@ -138,7 +138,7 @@ interface RadarActionOptions {
   check?: boolean;
   maxRisk?: number;
   json?: boolean;
-  maxFiles?: string;
+  maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
 }
@@ -148,7 +148,7 @@ interface ImpactActionOptions {
   branch?: string;
   json?: boolean;
   top?: string;
-  maxFiles?: string;
+  maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
 }
@@ -158,7 +158,7 @@ interface CouplingActionOptions {
   branch?: string;
   json?: boolean;
   top?: string;
-  maxFiles?: string;
+  maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
 }
@@ -169,7 +169,7 @@ interface CyclesActionOptions {
   json?: boolean;
   check?: boolean;
   maxCycles?: string;
-  maxFiles?: string;
+  maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
 }
@@ -188,7 +188,7 @@ interface OwnersActionOptions {
   [key: string]: unknown;
   branch?: string;
   json?: boolean;
-  maxFiles?: string;
+  maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
 }
@@ -243,7 +243,7 @@ interface ScanActionOptions {
   check?: boolean;
   minScore?: number;
   json?: boolean;
-  maxFiles?: string;
+  maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
 }
@@ -280,6 +280,24 @@ function getCliFlagValue(flags: string[]): string | undefined {
   return getFlagValue(process.argv.slice(2), flags);
 }
 
+function parseMaxFiles(value: string): number {
+  const limit = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 1) {
+    throw new InvalidArgumentError("Expected a positive safe integer.");
+  }
+  return limit;
+}
+
+function getReportMaxFiles(options: { maxFiles?: number }): number {
+  // Commander may parse a report's shared option on the root command. Use
+  // only its explicit value, never the root generation default of 200.
+  const rootLimit =
+    program.getOptionValueSource("maxFiles") === "cli"
+      ? program.opts<MainActionOptions>().maxFiles
+      : undefined;
+  return options.maxFiles ?? rootLimit ?? 500;
+}
+
 function hasCliFlag(flags: string[]): boolean {
   return hasFlag(process.argv.slice(2), flags);
 }
@@ -311,8 +329,7 @@ type ScanCommandRunner = (repoUrl: string, options: ScanRunnerOptions) => Promis
 /**
  * Register one of the deterministic, scan-based report commands (`scan`,
  * `health`, `metrics`, `security`). They share the core flag surface and
- * option plumbing — including the raw-argv fallback for `-b/--branch` and
- * `-m/--max-files`, which collide with the root command's options — so this
+ * option plumbing — including their options shared with the root command — so this
  * helper keeps the core registrations in lock-step. Baseline options belong only to `scan`.
  */
 function registerScanCommand(config: {
@@ -347,25 +364,19 @@ function registerScanCommand(config: {
       70
     )
     .option("--json", config.jsonHelp)
-    .option("-m, --max-files <number>", "Maximum files to scan")
+    .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
     .option("--keep-temp", "Keep temporary clone directory")
     .option("-v, --verbose", "Show detailed output")
     .action(async (repoUrl: string, rawOpts) => {
       const opts = getActionOptions<ScanActionOptions>(rawOpts as Command | ScanActionOptions);
-      // `-b/--branch` and `-m/--max-files` collide with the root command's
-      // options, which can capture them before the subcommand does. Fall back
-      // to reading the raw argv (same approach as `diff --output`).
+      // `-b/--branch` can be captured by the root command; keep its existing fallback.
       const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
-      const maxFiles = opts.maxFiles || getCliFlagValue(["--max-files", "-m"]) || "500";
       await config.run(repoUrl, {
         branch,
         check: opts.check || false,
         minScore: opts.minScore ?? 70,
         json: opts.json || false,
-        maxFiles:
-          config.name === "scan" && opts.baseline !== undefined
-            ? Number(maxFiles)
-            : parseInt(maxFiles, 10),
+        maxFiles: getReportMaxFiles(opts),
         keepTemp: opts.keepTemp || false,
         verbose: opts.verbose || false,
         ...(config.name === "scan" && {
@@ -408,7 +419,7 @@ program
   .option("-a, --audience <audience>", "Target audience: all, backend, frontend, sre", "all")
   .option("-o, --output <dir>", "Output directory")
   .option("--format <format>", "Output format: markdown, html, pdf", "markdown")
-  .option("-m, --max-files <number>", "Maximum files to scan", "200")
+  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles, 200)
   .option("--model <model>", "Override model selection (e.g., claude-opus-4-5)")
   .option("--no-clone", "Use a local directory path instead of cloning")
   .option("--keep-temp", "Keep temporary clone directory")
@@ -468,7 +479,7 @@ program
       audience: opts.audience as BootcampOptions["audience"],
       output: opts.output || "",
       format: (opts.format || "markdown") as OutputFormat,
-      maxFiles: parseInt(opts.maxFiles || "200", 10),
+      maxFiles: opts.maxFiles ?? 200,
       noClone: isNegativeOptionEnabled(opts, "noClone", "clone"),
       verbose: opts.verbose || false,
       quiet: opts.quiet || false,
@@ -722,22 +733,19 @@ program
     50
   )
   .option("--json", "Output the radar report as JSON for machine consumption")
-  .option("-m, --max-files <number>", "Maximum files to scan")
+  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<RadarActionOptions>(rawOpts as Command | RadarActionOptions);
-    // `-b/--branch` and `-m/--max-files` collide with the root command's
-    // options — fall back to the raw argv (same approach as the scan-based
-    // report commands).
+    // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
-    const maxFiles = opts.maxFiles || getCliFlagValue(["--max-files", "-m"]) || "500";
     await runRadarCommand(repoUrl, {
       branch,
       check: opts.check || false,
       maxRisk: opts.maxRisk,
       json: opts.json || false,
-      maxFiles: parseInt(maxFiles, 10),
+      maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
     });
@@ -751,21 +759,18 @@ program
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the impact analysis as JSON for machine consumption")
   .option("--top <number>", "How many key files to analyze when no <file> is given", "10")
-  .option("-m, --max-files <number>", "Maximum files to scan")
+  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, file: string | undefined, rawOpts) => {
     const opts = getActionOptions<ImpactActionOptions>(rawOpts as Command | ImpactActionOptions);
-    // `-b/--branch` and `-m/--max-files` collide with the root command's
-    // options — fall back to the raw argv (same approach as the other
-    // scan-based report commands).
+    // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
-    const maxFiles = opts.maxFiles || getCliFlagValue(["--max-files", "-m"]) || "500";
     await runImpactCommand(repoUrl, file, {
       branch,
       json: opts.json || false,
       top: parseInt(opts.top || "10", 10),
-      maxFiles: parseInt(maxFiles, 10),
+      maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
     });
@@ -779,22 +784,20 @@ program
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the coupling map as JSON for machine consumption")
   .option("--top <number>", "How many entries to show per section", "12")
-  .option("-m, --max-files <number>", "Maximum files to scan")
+  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<CouplingActionOptions>(
       rawOpts as Command | CouplingActionOptions
     );
-    // `-b/--branch` and `-m/--max-files` collide with the root command's
-    // options — fall back to the raw argv (same approach as the other commands).
+    // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
-    const maxFiles = opts.maxFiles || getCliFlagValue(["--max-files", "-m"]) || "500";
     await runCouplingCommand(repoUrl, {
       branch,
       json: opts.json || false,
       top: parseInt(opts.top || "12", 10),
-      maxFiles: parseInt(maxFiles, 10),
+      maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
     });
@@ -809,21 +812,19 @@ program
   .option("--json", "Output the cycle report as JSON for machine consumption")
   .option("--check", "Exit with code 1 if circular dependencies exceed --max-cycles (for CI)")
   .option("--max-cycles <number>", "Maximum acceptable number of cycles for --check", "0")
-  .option("-m, --max-files <number>", "Maximum files to scan")
+  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<CyclesActionOptions>(rawOpts as Command | CyclesActionOptions);
-    // `-b/--branch` and `-m/--max-files` collide with the root command's
-    // options — fall back to the raw argv (same approach as the other commands).
+    // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
-    const maxFiles = opts.maxFiles || getCliFlagValue(["--max-files", "-m"]) || "500";
     await runCyclesCommand(repoUrl, {
       branch,
       json: opts.json || false,
       check: opts.check || false,
       maxCycles: parseInt(opts.maxCycles || "0", 10),
-      maxFiles: parseInt(maxFiles, 10),
+      maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
     });
@@ -836,17 +837,16 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the ownership map as JSON for machine consumption")
-  .option("-m, --max-files <number>", "Maximum files to scan")
+  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<OwnersActionOptions>(rawOpts as Command | OwnersActionOptions);
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
-    const maxFiles = opts.maxFiles || getCliFlagValue(["--max-files", "-m"]) || "500";
     await runOwnersCommand(repoUrl, {
       branch,
       json: opts.json || false,
-      maxFiles: parseInt(maxFiles, 10),
+      maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
     });
