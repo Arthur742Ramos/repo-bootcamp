@@ -60,20 +60,15 @@ export function normalizeScanScope(
   }
 
   if (typeof options.subdir === "string") {
-    const trimmed = options.subdir
-      .trim()
-      .replace(/^\.\/+/, "")
-      .replace(/[/\\]+$/, "");
-    options.subdir = trimmed.length > 0 ? trimmed : undefined;
-  }
-
-  if (
-    options.subdir &&
-    (isAbsolute(options.subdir) || options.subdir.split(/[/\\]/).includes(".."))
-  ) {
-    throw new Error(
-      `Invalid subdir: ${options.subdir}. Use a relative path within the repository (no leading / and no "..").`
-    );
+    const trimmed = options.subdir.trim();
+    const normalized = trimmed.replace(/^\.\/+/, "").replace(/[/\\]+$/, "");
+    // Check the original trimmed value too: stripping separators would turn a root into no scope.
+    if (isAbsolute(trimmed) || isAbsolute(normalized) || normalized.split(/[/\\]/).includes("..")) {
+      throw new Error(
+        `Invalid subdir: ${trimmed}. Use a relative path within the repository (no leading / and no "..").`
+      );
+    }
+    options.subdir = normalized || undefined;
   }
 }
 
