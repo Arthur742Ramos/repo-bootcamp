@@ -300,6 +300,10 @@ describe("normalizeScanScope", () => {
     expect(() => normalizeScanScope(makeOptions({ subdir: "/etc" }))).toThrow("Invalid subdir");
   });
 
+  it.each(["/", " /// "])("rejects an absolute root before stripping separators: %j", (subdir) => {
+    expect(() => normalizeScanScope(makeOptions({ subdir }))).toThrow("Invalid subdir");
+  });
+
   it("rejects a subdir that escapes the repo with ..", () => {
     expect(() => normalizeScanScope(makeOptions({ subdir: "../secrets" }))).toThrow(
       "Invalid subdir"
