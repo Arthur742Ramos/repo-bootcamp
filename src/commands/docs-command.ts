@@ -12,9 +12,20 @@ export async function runDocsCommand(
   repoUrl: string,
   opts: { check?: boolean; fix?: boolean; branch?: string; verbose?: boolean }
 ) {
+  const local = isLocalPath(repoUrl);
+  if (opts.fix && !local) {
+    console.error(
+      chalk.red(
+        "docs --fix requires a local checkout. Clone the repository, then run bootcamp docs ./my-repo --fix."
+      )
+    );
+    process.exit(1);
+    return;
+  }
+
   console.log(chalk.bold("\n📚 Docs Analyzer\n"));
 
-  if (isLocalPath(repoUrl)) {
+  if (local) {
     console.log(chalk.dim("Using local repository..."));
   } else {
     console.log(chalk.dim("Cloning repository..."));
@@ -140,7 +151,9 @@ export async function runDocsCommand(
         chalk.red(
           opts.fix
             ? "\n❌ Documentation remains stale after automatic fixes. Review the remaining issues.\n"
-            : "\n❌ Documentation is stale. Run with --fix to auto-repair.\n"
+            : local
+              ? "\n❌ Documentation is stale. Run with --fix to auto-repair.\n"
+              : "\n❌ Documentation is stale. Clone the repository, then run bootcamp docs ./my-repo --fix.\n"
         )
       );
       return 1;

@@ -635,7 +635,7 @@ program
   .command("docs <repo-url>")
   .description("Analyze repo documentation for staleness and mismatches (supports local paths)")
   .option("--check", "Exit with code 1 if docs are stale (for CI)")
-  .option("--fix", "Auto-fix stale documentation sections")
+  .option("--fix", "Auto-fix stale documentation sections in a local checkout")
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, _rawOpts, command: Command) => {

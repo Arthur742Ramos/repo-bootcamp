@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../src/repo-resolver.js", () => ({
-  isLocalPath: () => false,
+  isLocalPath: (target: string) => target === ".",
   resolveRepo: mocks.resolve,
 }));
 vi.mock("../src/docs-analyzer.js", () => ({ analyzeDocumentation: mocks.analyze }));
@@ -57,10 +57,11 @@ describe("docs command gate and clone lifecycle", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  async function expectCleanFailure(options: { check?: boolean; fix?: boolean }) {
-    await expect(runDocsCommand("https://github.com/owner/fixture", options)).rejects.toThrow(
-      "exit requested"
-    );
+  async function expectCleanFailure(
+    options: { check?: boolean; fix?: boolean },
+    target = "https://github.com/owner/fixture"
+  ) {
+    await expect(runDocsCommand(target, options)).rejects.toThrow("exit requested");
     expect(mocks.cleanup).toHaveBeenCalledOnce();
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(mocks.cleanup.mock.invocationCallOrder[0]).toBeLessThan(
@@ -68,30 +69,56 @@ describe("docs command gate and clone lifecycle", () => {
     );
   }
 
-  it("cleans a remote clone before a stale check exits", async () => {
+  it("cleans a remote clone and recommends repairing a local checkout", async () => {
     await expectCleanFailure({ check: true });
+    const output = logSpy.mock.calls.flat().join("\n");
+    expect(output).toContain("Clone the repository, then run bootcamp docs ./my-repo --fix.");
+    expect(output).not.toContain("Run with --fix to auto-repair");
     expect(mocks.fix).not.toHaveBeenCalled();
   });
 
-  it("gates on the repaired analysis and cleans the clone after success", async () => {
+  it("retains the local repair recommendation when a local check is stale", async () => {
+    await expectCleanFailure({ check: true }, ".");
+    expect(logSpy.mock.calls.flat().join("\n")).toContain("Run with --fix to auto-repair.");
+    expect(mocks.fix).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("rejects remote fixes before cloning (--check=%s)", async (check) => {
+    await expect(
+      runDocsCommand("https://github.com/owner/fixture", { check, fix: true })
+    ).rejects.toThrow("exit requested");
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(errorSpy.mock.calls.flat().join("\n")).toContain("requires a local checkout");
+    expect(mocks.resolve).not.toHaveBeenCalled();
+    expect(mocks.analyze).not.toHaveBeenCalled();
+    expect(mocks.fix).not.toHaveBeenCalled();
+  });
+
+  it("gates on the repaired local analysis after success", async () => {
+    mocks.resolve.mockResolvedValueOnce({
+      path: "/local/docs-fixture",
+      isLocal: true,
+      repoInfo: { fullName: "local/docs-fixture" },
+      cleanup: mocks.cleanup,
+    });
     mocks.analyze.mockResolvedValueOnce(analysis(true)).mockResolvedValueOnce(analysis(false));
-    await runDocsCommand("https://github.com/owner/fixture", { check: true, fix: true });
+    await runDocsCommand(".", { check: true, fix: true });
     expect(mocks.analyze).toHaveBeenCalledTimes(2);
-    expect(mocks.analyze).toHaveBeenNthCalledWith(2, "/tmp/docs-fixture-clone");
+    expect(mocks.analyze).toHaveBeenNthCalledWith(2, "/local/docs-fixture");
     expect(logSpy.mock.calls.flat().join("\n")).toContain("up to date after fixes");
     expect(exitSpy).not.toHaveBeenCalled();
     expect(mocks.cleanup).toHaveBeenCalledOnce();
   });
 
   it("retains the failure gate when automatic repairs leave unresolved issues", async () => {
-    await expectCleanFailure({ check: true, fix: true });
+    await expectCleanFailure({ check: true, fix: true }, ".");
     expect(mocks.analyze).toHaveBeenCalledTimes(2);
     expect(logSpy.mock.calls.flat().join("\n")).toContain("remains stale after automatic fixes");
   });
 
   it("does not claim a successful repair when no automatic fixes exist", async () => {
     mocks.fix.mockResolvedValue({ filesModified: 0, changesApplied: 0, results: [] });
-    await expectCleanFailure({ check: true, fix: true });
+    await expectCleanFailure({ check: true, fix: true }, ".");
     expect(mocks.analyze).toHaveBeenCalledOnce();
     expect(logSpy.mock.calls.flat().join("\n")).toContain("No automatic fixes available");
   });
@@ -105,7 +132,7 @@ describe("docs command gate and clone lifecycle", () => {
         mocks.analyze
           .mockResolvedValueOnce(analysis(true))
           .mockRejectedValueOnce(new Error("recheck failed"));
-      await expectCleanFailure({ check: true, fix: true });
+      await expectCleanFailure({ check: true, fix: true }, ".");
       expect(errorSpy.mock.calls.flat().join("\n")).toContain("Documentation analysis failed:");
     }
   );
