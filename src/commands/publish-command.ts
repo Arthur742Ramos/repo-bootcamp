@@ -1,6 +1,6 @@
-import { copyFile, readdir, stat } from "fs/promises";
+import { constants, copyFile, lstat, readdir, stat } from "fs/promises";
 import { join, resolve } from "path";
-import { execFile } from "child_process";
+import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 
 const execFileAsync = promisify(execFile);
@@ -39,10 +39,17 @@ async function resolveRepoRoot(repoPath: string): Promise<string> {
 }
 
 async function collectKitFiles(kitRoot: string): Promise<string[]> {
-  const entries = await readdir(kitRoot, { withFileTypes: true });
+  const entries = await readdir(kitRoot, { withFileTypes: true, encoding: "buffer" });
   const files = entries
-    .filter((entry) => entry.isFile() && PUBLISHABLE_FILE_PATTERN.test(entry.name))
-    .map((entry) => entry.name)
+    .filter((entry) => entry.isFile())
+    .map((entry) => ({ raw: entry.name, name: entry.name.toString("utf8") }))
+    .filter(({ name }) => PUBLISHABLE_FILE_PATTERN.test(name))
+    .map(({ raw, name }) => {
+      if (!Buffer.from(name, "utf8").equals(raw)) {
+        throw new Error("Cannot publish generated filenames that are not valid UTF-8.");
+      }
+      return name;
+    })
     .filter((name) => !name.includes("..") && !name.includes("/") && !name.includes("\\"))
     .sort();
   if (files.length === 0) {
@@ -88,6 +95,108 @@ function printPlan(plan: PublishPlan): void {
   console.log(`  Title:      ${plan.title}`);
 }
 
+async function isIgnoredDestination(repoRoot: string, file: string): Promise<boolean> {
+  try {
+    // check-ignore interprets pathspec magic differently from add/ls-files.
+    // The explicit repo-relative prefix is not a magic pathspec.
+    await runGit(["check-ignore", "--quiet", "--", `./${file}`], repoRoot);
+    return true;
+  } catch (error: unknown) {
+    // Git uses exit 1 to report a non-ignored path (including tracked files).
+    // Unexpected errors must stop publishing, not make the destination safe.
+    if (typeof error === "object" && error !== null && "code" in error && error.code === 1) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function checkWorktreeIndex(repoRoot: string, files: string[]): Promise<Set<string>> {
+  // Audit all entries in case a different spelling aliases a destination.
+  // Retain only exact tracked output names, never decoded approximations.
+  const planned = new Map(files.map((file) => [Buffer.from(file, "utf8").toString("hex"), file]));
+  const tracked = new Set<string>();
+  await new Promise<void>((resolve, reject) => {
+    const git = spawn("git", ["ls-files", "-v", "-z"], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let partial = Buffer.alloc(0);
+    let failure: Error | undefined;
+    git.stdout.on("data", (chunk: Buffer) => {
+      if (failure) return;
+      const records = Buffer.concat([partial, chunk]);
+      let start = 0;
+      for (let end = records.indexOf(0, start); end !== -1; end = records.indexOf(0, start)) {
+        const entry = records.subarray(start, end);
+        start = end + 1;
+        if (entry.length < 3 || entry[1] !== 32) {
+          failure = new Error("Cannot publish: malformed Git index output.");
+          return;
+        }
+        const tag = String.fromCharCode(entry[0]);
+        const path = entry.subarray(2);
+        if (/^[a-zS]$/.test(tag)) {
+          failure = new Error(
+            `Cannot publish: Git index entry ${JSON.stringify(path.toString("utf8"))} is marked assume-unchanged or skip-worktree. Use a clean full checkout.`
+          );
+          return;
+        }
+        if (tag !== "H") {
+          failure = new Error("Cannot publish: unexpected Git index entry status.");
+          return;
+        }
+        // ls-files -z emits raw path bytes. Match against encoded plan
+        // bytes, not a possibly lossy decoded string.
+        const exactName = planned.get(path.toString("hex"));
+        if (exactName !== undefined) tracked.add(exactName);
+      }
+      partial = records.subarray(start);
+    });
+    git.once("error", reject);
+    git.once("close", (code, signal) => {
+      if (code !== 0 || (!failure && partial.length !== 0)) {
+        reject(
+          new Error(`Cannot publish: could not verify Git index entries (${code ?? signal}).`)
+        );
+      } else if (failure) {
+        reject(failure);
+      } else {
+        resolve();
+      }
+    });
+  });
+  return tracked;
+}
+
+async function checkDestinationType(
+  target: string,
+  file: string,
+  isTracked: boolean
+): Promise<void> {
+  try {
+    const info = await lstat(target);
+    if (!info.isFile()) {
+      throw new Error(`Cannot publish ${JSON.stringify(file)}: destination is not a regular file.`);
+    }
+    if (info.nlink > 1) {
+      throw new Error(
+        `Cannot publish ${JSON.stringify(file)}: destination has multiple hard links.`
+      );
+    }
+    if (!isTracked) {
+      throw new Error(
+        `Cannot publish ${JSON.stringify(file)}: existing destination is not tracked with that exact name.`
+      );
+    }
+  } catch (error: unknown) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+}
+
 /** Preview or publish a generated kit into a local checkout. */
 export async function runPublishCommand(
   repoPath: string,
@@ -104,17 +213,31 @@ export async function runPublishCommand(
     return;
   }
 
-  const worktree = await runGit(["status", "--porcelain"], plan.repoRoot);
+  const worktree = await runGit(["status", "--porcelain", "--untracked-files=all"], plan.repoRoot);
   if (worktree) {
     throw new Error("The target repository has uncommitted changes; publish into a clean checkout");
   }
 
-  await runGit(["switch", "-c", plan.branch], plan.repoRoot);
+  const tracked = await checkWorktreeIndex(plan.repoRoot, plan.files);
   for (const file of plan.files) {
-    await copyFile(join(plan.kitRoot, file), join(plan.repoRoot, file));
+    if (await isIgnoredDestination(plan.repoRoot, file)) {
+      throw new Error(
+        `Cannot publish ${JSON.stringify(file)}: the destination is ignored by Git. No files were copied.`
+      );
+    }
+    await checkDestinationType(join(plan.repoRoot, file), file, tracked.has(file));
   }
 
-  await runGit(["add", "--", ...plan.files], plan.repoRoot);
+  await runGit(["switch", "-c", plan.branch], plan.repoRoot);
+  for (const file of plan.files) {
+    await copyFile(
+      join(plan.kitRoot, file),
+      join(plan.repoRoot, file),
+      tracked.has(file) ? 0 : constants.COPYFILE_EXCL
+    );
+  }
+
+  await runGit(["--literal-pathspecs", "add", "--", ...plan.files], plan.repoRoot);
   const staged = await runGit(["diff", "--cached", "--name-only"], plan.repoRoot);
   if (!staged) {
     console.log("No generated files changed; nothing to commit.");
