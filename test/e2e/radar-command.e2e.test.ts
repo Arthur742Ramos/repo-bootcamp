@@ -92,6 +92,16 @@ describe("radar command", () => {
     expect(`${failing.stdout}\n${failing.stderr}`).toContain("exceeds the maximum");
   }, 60_000);
 
+  it.each(["", "-1", "101", "3.5", "5points", "not-a-score"])(
+    "rejects malformed --max-risk=%j before scanning",
+    async (score) => {
+      const result = await runCli(["radar", ".", "--check", `--max-risk=${score}`]);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toContain("Expected a whole number from 0 to 100.");
+      expect(result.stdout).not.toContain("Tech Radar");
+    }
+  );
+
   it("applies the source-size gate equally to classic and modern JS/TS modules", async () => {
     for (const extension of ["ts", "js", "mts", "cts", "mjs", "cjs"]) {
       const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-radar-source-size-e2e-"));
