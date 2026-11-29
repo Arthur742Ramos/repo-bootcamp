@@ -147,7 +147,7 @@ interface ImpactActionOptions {
   [key: string]: unknown;
   branch?: string;
   json?: boolean;
-  top?: string;
+  top?: number;
   maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
@@ -157,7 +157,7 @@ interface CouplingActionOptions {
   [key: string]: unknown;
   branch?: string;
   json?: boolean;
-  top?: string;
+  top?: number;
   maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
@@ -168,7 +168,7 @@ interface CyclesActionOptions {
   branch?: string;
   json?: boolean;
   check?: boolean;
-  maxCycles?: string;
+  maxCycles?: number;
   maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
@@ -280,7 +280,7 @@ function getCliFlagValue(flags: string[]): string | undefined {
   return getFlagValue(process.argv.slice(2), flags);
 }
 
-function parseMaxFiles(value: string): number {
+function parsePositiveCount(value: string): number {
   const limit = Number(value);
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 1) {
     throw new InvalidArgumentError("Expected a positive safe integer.");
@@ -364,7 +364,7 @@ function registerScanCommand(config: {
       70
     )
     .option("--json", config.jsonHelp)
-    .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
+    .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
     .option("--keep-temp", "Keep temporary clone directory")
     .option("-v, --verbose", "Show detailed output")
     .action(async (repoUrl: string, rawOpts) => {
@@ -419,7 +419,7 @@ program
   .option("-a, --audience <audience>", "Target audience: all, backend, frontend, sre", "all")
   .option("-o, --output <dir>", "Output directory")
   .option("--format <format>", "Output format: markdown, html, pdf", "markdown")
-  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles, 200)
+  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount, 200)
   .option("--model <model>", "Override model selection (e.g., claude-opus-4-5)")
   .option("--no-clone", "Use a local directory path instead of cloning")
   .option("--keep-temp", "Keep temporary clone directory")
@@ -733,7 +733,7 @@ program
     50
   )
   .option("--json", "Output the radar report as JSON for machine consumption")
-  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
+  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
@@ -758,8 +758,13 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the impact analysis as JSON for machine consumption")
-  .option("--top <number>", "How many key files to analyze when no <file> is given", "10")
-  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
+  .option(
+    "--top <number>",
+    "How many key files to analyze when no <file> is given",
+    parsePositiveCount,
+    10
+  )
+  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, file: string | undefined, rawOpts) => {
@@ -769,7 +774,7 @@ program
     await runImpactCommand(repoUrl, file, {
       branch,
       json: opts.json || false,
-      top: parseInt(opts.top || "10", 10),
+      top: opts.top,
       maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
@@ -783,8 +788,8 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the coupling map as JSON for machine consumption")
-  .option("--top <number>", "How many entries to show per section", "12")
-  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
+  .option("--top <number>", "How many entries to show per section", parsePositiveCount, 12)
+  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
@@ -796,7 +801,7 @@ program
     await runCouplingCommand(repoUrl, {
       branch,
       json: opts.json || false,
-      top: parseInt(opts.top || "12", 10),
+      top: opts.top,
       maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
@@ -811,8 +816,19 @@ program
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the cycle report as JSON for machine consumption")
   .option("--check", "Exit with code 1 if circular dependencies exceed --max-cycles (for CI)")
-  .option("--max-cycles <number>", "Maximum acceptable number of cycles for --check", "0")
-  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
+  .option(
+    "--max-cycles <number>",
+    "Maximum acceptable number of cycles for --check",
+    (value: string) => {
+      const limit = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit)) {
+        throw new InvalidArgumentError("Expected a nonnegative safe integer.");
+      }
+      return limit;
+    },
+    0
+  )
+  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
@@ -823,7 +839,7 @@ program
       branch,
       json: opts.json || false,
       check: opts.check || false,
-      maxCycles: parseInt(opts.maxCycles || "0", 10),
+      maxCycles: opts.maxCycles,
       maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
       verbose: opts.verbose || false,
@@ -837,7 +853,7 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the ownership map as JSON for machine consumption")
-  .option("-m, --max-files <number>", "Maximum files to scan", parseMaxFiles)
+  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
