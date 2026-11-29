@@ -62,31 +62,43 @@ function extractImports(content: string, filePath: string): string[] {
 }
 
 /**
- * Extract import paths from a Go source file. Handles the single form
- * (`import "path"`, `import alias "path"`, `import _ "path"`) and the grouped
- * block (`import (\n  "a"\n  "b"\n)`). Parsing the block line-by-line avoids the
- * last-import-only limitation of a single grouped regex.
+ * Read import specs from the Go file header. Imports precede all top-level
+ * declarations, and grouped specs may be separated by newlines or semicolons.
+ * Recognizing comments and whole literals avoids mistaking their text for an
+ * import or a closing parenthesis.
  */
 function extractGoImports(content: string): string[] {
+  const token =
+    /(\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)|"(?:\\[^\r\n]|[^"\\\r\n])*"|`[^`]*`|[\p{L}_][\p{L}\p{Nd}_]*|[().;]/uy;
+  function next(): string | undefined {
+    let match = token.exec(content);
+    while (match?.[1]) match = token.exec(content);
+    return match?.[0];
+  }
+
+  function readPath(spec: string | undefined): string | undefined {
+    if (spec && (spec === "." || /^[\p{L}_]/u.test(spec))) spec = next();
+    return spec?.startsWith('"') || spec?.startsWith("`") ? spec.slice(1, -1) : undefined;
+  }
+
   const out: string[] = [];
-  let inBlock = false;
-  for (const raw of content.split("\n")) {
-    const line = raw.trim();
-    if (inBlock) {
-      if (line.startsWith(")")) {
-        inBlock = false;
-        continue;
+  if (next() !== "package" || !next()) return out;
+  for (let head = next(); head !== undefined; head = next()) {
+    if (head === ";") continue;
+    if (head !== "import") break;
+    let spec = next();
+    if (spec === "(") {
+      for (spec = next(); spec !== ")"; spec = next()) {
+        if (spec === ";") continue;
+        const path = readPath(spec);
+        if (path === undefined) return out;
+        out.push(path);
       }
-      const m = line.match(/^(?:[\w.]+\s+)?["`]([^"`]+)["`]/);
-      if (m) out.push(m[1]);
-      continue;
+    } else {
+      const path = readPath(spec);
+      if (path === undefined) break;
+      out.push(path);
     }
-    if (/^import\s*\(/.test(line)) {
-      inBlock = true;
-      continue;
-    }
-    const single = line.match(/^import\s+(?:[\w.]+\s+)?["`]([^"`]+)["`]/);
-    if (single) out.push(single[1]);
   }
   return out;
 }
