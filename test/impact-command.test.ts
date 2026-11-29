@@ -127,6 +127,50 @@ describe("runImpactCommand", () => {
     expect(parsed.impacts[0].file).toBe("src/cli.ts");
   });
 
+  it("distinguishes an exact fit from a partial impact report", async () => {
+    await runImpactCommand("https://github.com/test/repo", "src/index.ts", {
+      json: true,
+      maxFiles: 2,
+    });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 3);
+    expect(JSON.parse(String(logSpy.mock.calls[0][0])).scanTruncated).toBe(false);
+
+    logSpy.mockClear();
+    await runImpactCommand("https://github.com/test/repo", "src/index.ts", {
+      json: true,
+      maxFiles: 1,
+    });
+    expect(JSON.parse(String(logSpy.mock.calls[0][0])).scanTruncated).toBe(true);
+    expect(buildImportGraphMock).toHaveBeenLastCalledWith("/tmp/cloned-repo", [
+      { path: "src/index.ts", size: 1, isDirectory: false },
+    ]);
+    expect(analyzeChangeImpactMock.mock.lastCall?.[1]).toEqual([
+      { path: "src/index.ts", size: 1, isDirectory: false },
+    ]);
+  });
+
+  it("labels a human-readable partial report before its impact details", async () => {
+    await runImpactCommand("https://github.com/test/repo", "src/index.ts", { maxFiles: 1 });
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("Partial report: --max-files 1 was exceeded");
+    expect(printed.indexOf("Partial report")).toBeLessThan(printed.indexOf("Imported by"));
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
+  it("suggests raising the cap when a missing target may have been omitted", async () => {
+    await expect(
+      runImpactCommand("https://github.com/test/repo", "src/omitted.ts", {
+        json: true,
+        maxFiles: 1,
+      })
+    ).rejects.toThrow("process.exit");
+    const errors = errorSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(errors).toContain("File not found in scanned sources: src/omitted.ts");
+    expect(errors).toContain("Increase --max-files");
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
   it("normalizes a ./-prefixed file path against the scan keys", async () => {
     await runImpactCommand("https://github.com/test/repo", "./src/cli.ts", {});
     expect(analyzeChangeImpactMock).toHaveBeenCalledWith(

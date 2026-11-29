@@ -850,6 +850,9 @@ bootcamp impact ./my-repo src/auth/session.ts --json
 For a specific file it lists what it imports, what imports it, and the
 transitively affected files, tests, and docs. With no file it summarizes
 the top key files (use `--top <n>` to widen).
+If the scan exceeds `--max-files` (default 500, counting files and
+directories), the report is partial. JSON reports expose this as
+`scanTruncated`. Raise `--max-files` to include more of the repository.
 
 ### Module Coupling ("Where Do I Start Reading?")
 
