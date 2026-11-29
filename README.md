@@ -750,9 +750,12 @@ bootcamp health ./my-repo
 # Machine-readable output
 bootcamp health ./my-repo --json
 
-# CI gate: exit non-zero when the score is below the minimum (default 70)
+# CI gate: exit non-zero on a partial scan or below the minimum score (default 70)
 bootcamp health ./my-repo --check --min-score 80
 ```
+
+If the scan exceeds `--max-files`, the score is provisional and JSON sets
+`scanTruncated` to `true`. Increase the cap before relying on that score.
 
 ### Codebase Metrics
 

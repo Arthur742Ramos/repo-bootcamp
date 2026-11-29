@@ -99,10 +99,63 @@ describe("runHealthCommand", () => {
 
   it("scans the repo, computes health, prints a report, and cleans up", async () => {
     await runHealthCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
     expect(computeRepoHealthMock).toHaveBeenCalled();
     expect(mockCleanup).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalled();
+  });
+
+  it("fails a partial check even when its provisional score meets the minimum", async () => {
+    const files = [{ path: "first.ts", size: 1, isDirectory: false }];
+    const scan = { files, readme: null, stack: {}, scanTruncated: true };
+    scanMock.mockResolvedValueOnce(scan);
+    await expect(
+      runHealthCommand("https://github.com/test/repo", { check: true, maxFiles: 1, json: true })
+    ).rejects.toThrow("process.exit");
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 1, { probeTruncation: true });
+    expect(computeRepoHealthMock).toHaveBeenCalledWith(scan);
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({
+      scanTruncated: true,
+      score: 85,
+      filesScanned: 1,
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("does not treat an exact-fit scan as partial", async () => {
+    scanMock.mockResolvedValueOnce({
+      files: [{ path: "only.ts", size: 1, isDirectory: false }],
+      readme: null,
+      stack: {},
+    });
+    await runHealthCommand("https://github.com/test/repo", {
+      check: true,
+      maxFiles: 1,
+      json: true,
+    });
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({
+      scanTruncated: false,
+      filesScanned: 1,
+    });
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
+  it("labels a partial human score and avoids a clean bill of health", async () => {
+    scanMock.mockResolvedValueOnce({
+      files: [{ path: "first.ts", size: 1, isDirectory: false }],
+      scanTruncated: true,
+      readme: null,
+      stack: {},
+    });
+    computeRepoHealthMock.mockReturnValueOnce(makeHealth(100));
+    await runHealthCommand("https://github.com/test/repo", { maxFiles: 1 });
+    const output = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(output).toContain("Partial report");
+    expect(output).toContain("provisional");
+    expect(output).not.toContain("No gaps detected");
+    expect(mockExit).not.toHaveBeenCalled();
   });
 
   it("emits JSON when --json is set", async () => {

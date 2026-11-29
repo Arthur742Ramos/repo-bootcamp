@@ -663,7 +663,8 @@ registerScanCommand({
   name: "health",
   description:
     "Score a repository's onboarding-readiness: docs, community, quality, and automation (supports local paths)",
-  checkHelp: "Exit with code 1 if the health score is below --min-score (for CI)",
+  checkHelp:
+    "Exit with code 1 if the scan is partial or the health score is below --min-score (for CI)",
   minScoreHelp: "Minimum passing score for --check (0-100)",
   jsonHelp: "Output the health report as JSON for machine consumption",
   run: runHealthCommand,

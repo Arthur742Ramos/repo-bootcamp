@@ -42,7 +42,7 @@ export async function cloneRepository(
 export async function scanRepositoryFiles(
   repoPath: string,
   maxFiles: number,
-  options?: { exclude?: string[]; subdir?: string }
+  options?: { exclude?: string[]; subdir?: string; probeTruncation?: boolean }
 ): Promise<ScanResult> {
   // Only forward the scope object when set so the common call stays two-argument.
   return options ? scanRepo(repoPath, maxFiles, options) : scanRepo(repoPath, maxFiles);

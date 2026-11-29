@@ -355,6 +355,27 @@ describe("scanRepo", () => {
     }
   });
 
+  it("probes the cap without letting the extra entry affect scan evidence", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bootcamp-ingest-truncation-"));
+    try {
+      await writeFile(join(root, "index.py"), "print(1)\n");
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "sentinel" }));
+      const original = await scanRepo(root, 1);
+      expect(original.files).toHaveLength(1);
+      expect(original).not.toHaveProperty("scanTruncated");
+      expect(await scanRepo(root, 1, { probeTruncation: true })).toEqual({
+        ...original,
+        scanTruncated: true,
+      });
+      const complete = await scanRepo(root, 2, { probeTruncation: true });
+      expect(complete.scanTruncated).toBe(false);
+      expect(complete.files).toHaveLength(2);
+      expect(complete.stack).not.toEqual(original.stack);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("detects npm workspace monorepos", async () => {
     const repoPath = await mkdtemp(join(tmpdir(), "bootcamp-ingest-monorepo-"));
     try {

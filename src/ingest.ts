@@ -925,10 +925,14 @@ async function readKeySourceFiles(
 export async function scanRepo(
   repoPath: string,
   maxFiles: number,
-  options: { exclude?: string[]; subdir?: string } = {}
+  options: { exclude?: string[]; subdir?: string; probeTruncation?: boolean } = {}
 ): Promise<ScanResult> {
-  // Scan files (`options` scopes/excludes the walk; see scanDirectory)
-  const files = await scanDirectory(repoPath, maxFiles, options);
+  // Strip the lookahead entry before deriving any evidence, not just before reporting.
+  const scanLimit =
+    options.probeTruncation && Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles + 1 : maxFiles;
+  const scanned = await scanDirectory(repoPath, scanLimit, options);
+  const scanTruncated = scanned.length > maxFiles;
+  const files = scanTruncated ? scanned.slice(0, maxFiles) : scanned;
   // File paths from the validated walk are relative to the selected directory.
   // Read onboarding evidence there; only proven manager context may use the
   // explicitly supplied outer repository metadata.
@@ -1002,6 +1006,7 @@ export async function scanRepo(
 
   return {
     files,
+    ...(options.probeTruncation ? { scanTruncated } : {}),
     stack,
     monorepo,
     commands,

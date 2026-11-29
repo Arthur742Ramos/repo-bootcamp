@@ -324,6 +324,8 @@ export interface FileInfo {
 /** Complete scan results including files, stack info, and key contents. */
 export interface ScanResult {
   files: FileInfo[];
+  /** True when the opt-in scan cap probe found another entry. */
+  scanTruncated?: boolean;
   stack: StackInfo;
   monorepo?: MonorepoInfo | null;
   commands: Command[];
