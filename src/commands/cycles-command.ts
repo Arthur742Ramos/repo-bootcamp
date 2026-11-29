@@ -11,7 +11,7 @@ export interface CyclesCommandOptions {
   branch?: string;
   /** Emit the cycle report as JSON for machine consumption. */
   json?: boolean;
-  /** Exit non-zero when the number of cycles exceeds maxCycles (CI gate). */
+  /** Exit non-zero if the scan hits its cap or exceeds maxCycles (CI gate). */
   check?: boolean;
   /** Threshold for --check. Defaults to 0 (fail if any cycle exists). */
   maxCycles?: number;
@@ -26,15 +26,19 @@ function printReport(
   repoName: string,
   moduleCount: number,
   cycles: Cycle[],
-  rings: string[]
+  rings: string[],
+  scanTruncated: boolean
 ): void {
   console.log(chalk.bold("\n🔄  Circular Dependencies"));
   console.log(chalk.dim(`Repository: ${repoName}`));
 
   if (cycles.length === 0) {
     console.log(
-      chalk.green("✓ No circular dependencies found.") +
-        chalk.dim(`  (${moduleCount} modules scanned)`)
+      chalk.green(
+        scanTruncated
+          ? "No circular dependencies found in the scanned entries."
+          : "✓ No circular dependencies found."
+      ) + chalk.dim(`  (${moduleCount} modules scanned)`)
     );
     console.log();
     return;
@@ -67,12 +71,14 @@ function printReport(
 export async function runCyclesCommand(repoUrl: string, opts: CyclesCommandOptions): Promise<void> {
   const maxCycles = finiteOr(opts.maxCycles, 0, { min: 0 });
 
+  const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+
   await withResolvedRepo(repoUrl, opts, "Cycle analysis failed", async (repoSource) => {
-    // Guard against a NaN/invalid --max-files (e.g. `--max-files nope`), which
-    // would otherwise disable the scan cap (`files.length >= NaN` is never true).
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles);
-    const fullGraph = await buildImportGraph(repoSource.path, scan.files);
+    // Probe one additional entry to tell a partial scan from an exact fit.
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles + 1);
+    const scanTruncated = scan.files.length > maxFiles;
+    const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
+    const fullGraph = await buildImportGraph(repoSource.path, files);
     const { moduleCount, cycles, rings } = detectCyclesInImportGraph(fullGraph);
 
     if (opts.json) {
@@ -81,6 +87,7 @@ export async function runCyclesCommand(repoUrl: string, opts: CyclesCommandOptio
           {
             repo: repoSource.repoInfo.fullName,
             moduleCount,
+            scanTruncated,
             cycleCount: cycles.length,
             largestCycleSize: cycles.length > 0 ? cycles[0].size : 0,
             cycles,
@@ -90,7 +97,14 @@ export async function runCyclesCommand(repoUrl: string, opts: CyclesCommandOptio
         )
       );
     } else {
-      printReport(repoSource.repoInfo.fullName, moduleCount, cycles, rings);
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial report: --max-files ${maxFiles} was exceeded. Increase --max-files to check more entries.`
+          )
+        );
+      }
+      printReport(repoSource.repoInfo.fullName, moduleCount, cycles, rings, scanTruncated);
     }
 
     if (opts.check && cycles.length > maxCycles) {
@@ -104,6 +118,6 @@ export async function runCyclesCommand(repoUrl: string, opts: CyclesCommandOptio
       return 1;
     }
 
-    return 0;
+    return opts.check && scanTruncated ? 1 : 0;
   });
 }

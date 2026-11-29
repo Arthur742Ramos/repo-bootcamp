@@ -72,6 +72,44 @@ describe("runCyclesCommand", () => {
     return JSON.parse(printed);
   }
 
+  it("fails a capped check and never gives the extra entry to the graph", async () => {
+    const files = ["a.ts", "b.ts"].map((path) => ({ path, size: 1, isDirectory: false }));
+    scanMock.mockResolvedValueOnce({ files, readme: null, stack: {} });
+    buildImportGraphMock.mockResolvedValueOnce(graphOf({ "a.ts": [] }));
+    await expect(
+      runCyclesCommand("https://github.com/test/repo", { json: true, check: true, maxFiles: 1 })
+    ).rejects.toThrow("process.exit");
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 2);
+    expect(buildImportGraphMock).toHaveBeenCalledWith("/tmp/cloned-repo", [files[0]]);
+    expect(jsonOut()).toMatchObject({ scanTruncated: true, cycleCount: 0 });
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("passes at the exact cap when the scan has no extra entry", async () => {
+    const files = [{ path: "a.ts", size: 1, isDirectory: false }];
+    scanMock.mockResolvedValueOnce({ files, readme: null, stack: {} });
+    buildImportGraphMock.mockResolvedValueOnce(graphOf({ "a.ts": [] }));
+    await runCyclesCommand("https://github.com/test/repo", {
+      json: true,
+      check: true,
+      maxFiles: 1,
+    });
+    expect(jsonOut()).toMatchObject({ scanTruncated: false, cycleCount: 0 });
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
+  it("labels a partial human report without failing report-only mode", async () => {
+    const files = ["a.ts", "b.ts"].map((path) => ({ path, size: 1, isDirectory: false }));
+    scanMock.mockResolvedValueOnce({ files, readme: null, stack: {} });
+    buildImportGraphMock.mockResolvedValueOnce(graphOf({ "a.ts": [] }));
+    await runCyclesCommand("https://github.com/test/repo", { maxFiles: 1 });
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("No circular dependencies found in the scanned entries");
+    expect(printed).toContain("--max-files");
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
   it("detects a simple two-module cycle (JSON)", async () => {
     buildImportGraphMock.mockResolvedValueOnce(
       graphOf({ "src/a.ts": ["src/b.ts"], "src/b.ts": ["src/a.ts"] })
