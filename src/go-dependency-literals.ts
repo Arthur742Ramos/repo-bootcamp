@@ -114,6 +114,38 @@ function lineTokens(line: string): Token[] | null {
   return tokens;
 }
 
+/** Read one unambiguous top-level module path; do not resolve the module. */
+export function scanGoModulePath(content: string): string | null {
+  let path: string | null = null;
+  let inBlock = false;
+  for (const line of content.split("\n")) {
+    const tokens = lineTokens(line);
+    if (!tokens) return null;
+    if (inBlock) {
+      if (tokens.length === 1 && tokens[0].punctuation && tokens[0].value === ")") inBlock = false;
+      continue;
+    }
+    const [directive, argument] = tokens;
+    if (!directive || directive.quoted || directive.punctuation) continue;
+    if (directive.value === "module") {
+      if (
+        path !== null ||
+        tokens.length !== 2 ||
+        argument.punctuation ||
+        !argument.value ||
+        [...argument.value].some(
+          (char) => /\s/.test(char) || char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+        )
+      )
+        return null;
+      path = argument.value;
+    } else if (tokens.length === 2 && argument.punctuation && argument.value === "(") {
+      inBlock = true;
+    }
+  }
+  return inBlock ? null : path;
+}
+
 /** Declared require data only; caller retains existing first-occurrence dedup. */
 export function scanGoDependencyDeclarations(content: string): GoDependencyDeclaration[] {
   const declarations: GoDependencyDeclaration[] = [];

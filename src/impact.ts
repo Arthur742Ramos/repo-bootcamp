@@ -6,6 +6,7 @@
 import { readFile } from "fs/promises";
 import { join, dirname, basename, posix } from "path";
 import { readContainedFile } from "./fs-safe.js";
+import { scanGoModulePath } from "./go-dependency-literals.js";
 import { parseJsonc } from "./jsonc.js";
 import type { FileInfo, ChangeImpact } from "./types.js";
 import { SOURCE_EXT, type CyclesSummary } from "./cycles.js";
@@ -184,8 +185,7 @@ async function buildGraphContext(
   let goModulePrefix: string | null = null;
   try {
     const goMod = await readContainedFile(repoPath, "go.mod");
-    const m = /^module\s+(\S+)/m.exec(goMod);
-    if (m) goModulePrefix = m[1];
+    goModulePrefix = scanGoModulePath(goMod);
   } catch {
     // no go.mod
   }
