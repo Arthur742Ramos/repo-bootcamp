@@ -30,6 +30,43 @@ describe("buildImportGraph import resolution", () => {
     dirs.length = 0;
   });
 
+  it.each([
+    'module "example.invalid/m"',
+    "module (\n  example.invalid/m\n)",
+    String.raw`module (
+  "example.invalid/\x6d" // comment
+)`,
+    String.raw`module "example.invalid/\x6d"`,
+    "\tmodule\texample.invalid/m // comment\r\n",
+  ])("resolves internal Go imports from a valid module directive: %s", async (manifest) => {
+    const { repoPath, fileInfos } = await makeRepo({
+      "go.mod": `${manifest}\ngo 1.23\n`,
+      "a/a.go": 'package a\nimport "example.invalid/m/b"\n',
+      "b/b.go": 'package b\nimport "example.invalid/m/a"\n',
+    });
+    const graph = await buildImportGraph(repoPath, fileInfos);
+    expect(graph.get("a/a.go")?.imports).toEqual(["b/b.go"]);
+    expect(graph.get("b/b.go")?.imports).toEqual(["a/a.go"]);
+  });
+
+  it.each([
+    "module example.invalid/m extra",
+    "module example.invalid/m\nmodule example.invalid/m",
+    "module (\nexample.invalid/m\nexample.invalid/other\n)",
+    "module (\nexample.invalid/m\n)\nmodule example.invalid/other",
+    "module (\nexample.invalid/m",
+    'module "example.invalid/m',
+    "replace (\nmodule example.invalid/m\n)",
+  ])("does not use malformed or nested directives as a Go module path: %s", async (manifest) => {
+    const { repoPath, fileInfos } = await makeRepo({
+      "go.mod": `${manifest}\ngo 1.23\n`,
+      "a/a.go": 'package a\nimport "example.invalid/m/b"\n',
+      "b/b.go": "package b\n",
+    });
+    const graph = await buildImportGraph(repoPath, fileInfos);
+    expect(graph.get("a/a.go")?.imports).toEqual([]);
+  });
+
   it("resolves ESM/TypeScript `.js` specifiers to their `.ts` source", async () => {
     const { repoPath, fileInfos } = await makeRepo({
       "src/util.ts": "export const add = (a: number, b: number): number => a + b;\n",

@@ -114,6 +114,44 @@ function lineTokens(line: string): Token[] | null {
   return tokens;
 }
 
+/** Read one unambiguous module path; do not resolve the module. */
+export function scanGoModulePath(content: string): string | null {
+  let path: string | null = null;
+  let block: "module" | "other" | null = null;
+  const addPath = (tokens: Token[]): boolean => {
+    if (path !== null || tokens.length !== 1 || tokens[0].punctuation) return false;
+    const { value } = tokens[0];
+    if (
+      !value ||
+      [...value].some(
+        (char) => /\s/.test(char) || char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+      )
+    )
+      return false;
+    path = value;
+    return true;
+  };
+  for (const line of content.split("\n")) {
+    const tokens = lineTokens(line);
+    if (!tokens) return null;
+    if (!tokens.length) continue;
+    const [directive, argument] = tokens;
+    if (block !== null) {
+      if (tokens.length === 1 && directive.punctuation && directive.value === ")") {
+        if (block === "module" && path === null) return null;
+        block = null;
+      } else if (block === "module" && !addPath(tokens)) return null;
+      continue;
+    }
+    if (directive.quoted || directive.punctuation) continue;
+    if (tokens.length === 2 && argument.punctuation && argument.value === "(") {
+      if (directive.value === "module" && path !== null) return null;
+      block = directive.value === "module" ? "module" : "other";
+    } else if (directive.value === "module" && !addPath(tokens.slice(1))) return null;
+  }
+  return block === null ? path : null;
+}
+
 /** Declared require data only; caller retains existing first-occurrence dedup. */
 export function scanGoDependencyDeclarations(content: string): GoDependencyDeclaration[] {
   const declarations: GoDependencyDeclaration[] = [];
