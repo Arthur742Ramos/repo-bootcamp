@@ -147,7 +147,8 @@ function printReport(
   defaultOwners: string[],
   areas: Array<{ dir: string; owners: string[] }>,
   allOwners: string[],
-  committers: Array<{ name: string; commits: number }>
+  committers: Array<{ name: string; commits: number }>,
+  scanTruncated: boolean
 ): void {
   console.log(chalk.bold("\n👥 Who Do I Ask?"));
   console.log(chalk.dim(`Repository: ${repoName}\n`));
@@ -162,7 +163,9 @@ function printReport(
 
     console.log(chalk.bold("Ownership by area") + chalk.dim("  (owners of scanned files)"));
     for (const area of areas) {
-      const who = area.owners.length ? chalk.cyan(area.owners.join(" ")) : chalk.dim("(unowned)");
+      const who = area.owners.length
+        ? chalk.cyan(area.owners.join(" "))
+        : chalk.dim(scanTruncated ? "(no owner in scanned files)" : "(unowned)");
       console.log(`  ${chalk.bold(area.dir.padEnd(16))} ${who}`);
     }
     console.log();
@@ -195,10 +198,9 @@ function printReport(
  */
 export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptions): Promise<void> {
   await withResolvedRepo(repoUrl, opts, "Owners analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const scanTruncated = scan.scanTruncated === true;
 
     let codeownersContent: string | null = null;
     let codeownersPath: string | null = null;
@@ -240,6 +242,7 @@ export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptio
           {
             repo: repoSource.repoInfo.fullName,
             codeownersPath,
+            scanTruncated,
             defaultOwners,
             maintainers: allOwners,
             rules,
@@ -251,7 +254,22 @@ export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptio
         )
       );
     } else {
-      printReport(repoSource.repoInfo.fullName, rules, defaultOwners, areas, allOwners, committers);
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial ownership map: --max-files ${maxFiles} was exceeded. Area owners cover only scanned files.`
+          )
+        );
+      }
+      printReport(
+        repoSource.repoInfo.fullName,
+        rules,
+        defaultOwners,
+        areas,
+        allOwners,
+        committers,
+        scanTruncated
+      );
     }
   });
 }

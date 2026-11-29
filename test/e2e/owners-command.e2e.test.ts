@@ -62,6 +62,36 @@ describe("owners command", () => {
     expect(docs.owners).toEqual(["@carol"]);
   }, 60_000);
 
+  it("distinguishes partial ownership from a complete scan at the exact cap", async () => {
+    const repoPath = await createRepo({
+      CODEOWNERS: "* @default\n/src/\n/src/nested/ @late\n",
+      "src/base.ts": "export {};",
+      "src/nested/late.ts": "export {};",
+    });
+
+    const partial = await runCli(["owners", repoPath, "--max-files", "4", "--json"]);
+    expect(partial.exitCode).toBe(0);
+    expect(JSON.parse(partial.stdout)).toMatchObject({
+      scanTruncated: true,
+      codeownersPath: "CODEOWNERS",
+      defaultOwners: ["@default"],
+      maintainers: ["@default", "@late"],
+      areas: [{ dir: "src", owners: [] }],
+    });
+    const human = await runCli(["owners", repoPath, "--max-files", "4"]);
+    expect(human.exitCode).toBe(0);
+    expect(human.stdout).toContain("Partial ownership map");
+    expect(human.stdout).toMatch(/src\s+\(no owner in scanned files\)/);
+    expect(human.stdout).not.toContain("(unowned)");
+
+    const exact = await runCli(["owners", repoPath, "--max-files", "5", "--json"]);
+    expect(exact.exitCode).toBe(0);
+    expect(JSON.parse(exact.stdout)).toMatchObject({
+      scanTruncated: false,
+      areas: [{ dir: "src", owners: ["@late"] }],
+    });
+  }, 60_000);
+
   it("reports actual file ownership unions and retains ownerless overrides", async () => {
     const repoPath = await createRepo({
       ".github/CODEOWNERS":

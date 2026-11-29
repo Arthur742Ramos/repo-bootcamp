@@ -970,8 +970,10 @@ classic Day-1 question: _"who do I ask when I'm stuck?"_
 
 Each area lists the union of owners assigned to its scanned files, including
 extension rules and nested overrides. Ownerless rules clear earlier assignments;
-an area is shown as unowned when none of its scanned files has an owner. Results
-are limited to the files included by `--max-files`.
+when the scan is complete, an area is shown as unowned if none of its files has
+an owner. If the scan exceeds `--max-files`, the report marks the area map as
+partial and JSON sets `scanTruncated` to `true`. The CODEOWNERS rules themselves
+are still reported independently of the file scan.
 
 ### What Can I Run? (Task Discovery)
 
