@@ -149,6 +149,29 @@ describe("buildImportGraph import resolution", () => {
     expect(imports).not.toContain("fmt");
   });
 
+  it("finds inline Go import groups and ignores imports after the header", async () => {
+    const { repoPath, fileInfos } = await makeRepo({
+      "go.mod": "module example.com/probe\n\ngo 1.22\n",
+      "a/a.go": [
+        "package a",
+        '/* import "example.com/probe/decoy" */',
+        'import (_ "example.com/probe/b"; . `example.com/probe/c`) // trailing comment',
+        'import /* skip ) and "example.com/probe/decoy" */ _ "example.com/probe/d"',
+        "const source = `",
+        'import "example.com/probe/decoy"',
+        "`",
+      ].join("\n"),
+      "b/b.go": 'package b\nimport _ "example.com/probe/a"\n',
+      "c/c.go": "package c\n",
+      "d/d.go": "package d\n",
+      "decoy/decoy.go": "package decoy\n",
+    });
+    const graph = await buildImportGraph(repoPath, fileInfos);
+    expect(graph.get("a/a.go")?.imports).toEqual(["b/b.go", "c/c.go", "d/d.go"]);
+    expect(graph.get("b/b.go")?.imports).toEqual(["a/a.go"]);
+    expect(graph.get("decoy/decoy.go")?.importedBy).toEqual([]);
+  });
+
   it("resolves tsconfig `paths` aliases to their target files", async () => {
     const { repoPath, fileInfos } = await makeRepo({
       "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }',
