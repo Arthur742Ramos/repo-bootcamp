@@ -53,6 +53,30 @@ describe("impact import graph — modern TS/Python forms", () => {
     expect(graph.get("src/types.ts")?.importedBy).toContain("src/index.ts");
   });
 
+  it("resolves namespace re-exports in TypeScript and JavaScript", async () => {
+    const { repoPath, fileInfos } = await makeRepo({
+      "src/barrel.ts": 'export * as $dep from "./dep.js";\nexport * from "./plain.js";\n',
+      "src/dep.ts": 'import "./barrel.js";\n',
+      "src/plain.ts": "export {};\n",
+      "src/barrel.mjs":
+        'export * as "quoted name" from "./dep.mjs";\n' +
+        'export * as demás from "./plain.mjs";\n' +
+        'export * as external from "external-package";\n',
+      "src/dep.mjs": "export {};\n",
+      "src/plain.mjs": "export {};\n",
+    });
+    const graph = await buildImportGraph(repoPath, fileInfos);
+    expect([...(graph.get("src/barrel.ts")?.imports ?? [])].sort()).toEqual([
+      "src/dep.ts",
+      "src/plain.ts",
+    ]);
+    expect(graph.get("src/dep.ts")?.importedBy).toEqual(["src/barrel.ts"]);
+    expect([...(graph.get("src/barrel.mjs")?.imports ?? [])].sort()).toEqual([
+      "src/dep.mjs",
+      "src/plain.mjs",
+    ]);
+  });
+
   it("resolves Python relative and package-absolute imports", async () => {
     const { repoPath, fileInfos } = await makeRepo({
       "pkg/__init__.py": "",
