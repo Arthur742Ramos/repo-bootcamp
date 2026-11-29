@@ -15,7 +15,7 @@ export interface HealthCommandOptions {
   branch?: string;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
-  /** Exit non-zero when the score is below `minScore` (CI gate). */
+  /** Exit non-zero when the scan is partial or the score is below `minScore` (CI gate). */
   check?: boolean;
   /** Minimum passing score for `--check` (0-100). Defaults to 70. */
   minScore?: number;
@@ -40,7 +40,12 @@ function scoreColor(score: number): typeof chalk.green {
   return chalk.red;
 }
 
-function printReport(health: RepoHealth, repoName: string, filesScanned: number): void {
+function printReport(
+  health: RepoHealth,
+  repoName: string,
+  filesScanned: number,
+  scanTruncated: boolean
+): void {
   const emoji = health.score >= 80 ? "🟢" : health.score >= 60 ? "🟡" : "🔴";
   const color = scoreColor(health.score);
 
@@ -75,7 +80,7 @@ function printReport(health: RepoHealth, repoName: string, filesScanned: number)
       console.log(chalk.dim(`  ${index + 1}. `) + recommendation);
     });
     console.log();
-  } else {
+  } else if (!scanTruncated) {
     console.log(
       chalk.green(
         "🎉 No gaps detected — this repository covers the onboarding-readiness checklist.\n"
@@ -87,16 +92,15 @@ function printReport(health: RepoHealth, repoName: string, filesScanned: number)
 /**
  * Run the standalone `bootcamp health` command: clone/resolve the target repo,
  * scan it, compute the deterministic onboarding-readiness score, and report it
- * (human-readable or JSON). With `--check`, exits non-zero below `--min-score`.
+ * (human-readable or JSON). With `--check`, exits non-zero for a partial scan or a score below `--min-score`.
  */
 export async function runHealthCommand(repoUrl: string, opts: HealthCommandOptions): Promise<void> {
   const minScore = finiteOr(opts.minScore, 70);
 
   await withResolvedRepo(repoUrl, opts, "Health analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const scanTruncated = scan.scanTruncated === true;
     const health = computeRepoHealth(scan);
     const filesScanned = scan.files.length;
 
@@ -106,6 +110,7 @@ export async function runHealthCommand(repoUrl: string, opts: HealthCommandOptio
           {
             repo: repoSource.repoInfo.fullName,
             filesScanned,
+            scanTruncated,
             score: health.score,
             grade: health.grade,
             passCount: health.passCount,
@@ -121,8 +126,17 @@ export async function runHealthCommand(repoUrl: string, opts: HealthCommandOptio
         )
       );
     } else {
-      printReport(health, repoSource.repoInfo.fullName, filesScanned);
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial report: --max-files ${maxFiles} was exceeded. The score is provisional; increase --max-files for a complete check.`
+          )
+        );
+      }
+      printReport(health, repoSource.repoInfo.fullName, filesScanned, scanTruncated);
     }
+
+    if (opts.check && scanTruncated) return 1;
 
     if (opts.check && health.score < minScore) {
       if (!opts.json) {
