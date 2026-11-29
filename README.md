@@ -871,6 +871,10 @@ Surfaces the **load-bearing core** (modules with the highest fan-in — the
 best place to start reading), the **orchestrator hubs** (highest fan-out),
 and **possibly-orphaned** modules (isolated in the import graph — candidate
 dead code). Use `--top <n>` to widen each section.
+If the scan exceeds `--max-files` (default 500, counting files and directories),
+the rankings cover only the scanned entries and orphan assessment is skipped.
+In JSON, `scanTruncated: true` means `orphans: []` was not assessed. Raise
+`--max-files` for a complete report.
 
 ### Circular Dependencies
 
