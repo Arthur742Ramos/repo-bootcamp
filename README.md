@@ -769,9 +769,12 @@ bootcamp metrics ./my-repo
 # Machine-readable output
 bootcamp metrics ./my-repo --json
 
-# CI gate: exit non-zero when approachability is below the minimum (default 70)
+# CI gate: exit non-zero on a partial scan or below the minimum score (default 70)
 bootcamp metrics ./my-repo --check --min-score 75
 ```
+
+If the scan exceeds `--max-files`, the score is provisional and JSON sets
+`scanTruncated` to `true`. Increase the cap before relying on the score.
 
 ### Security Analysis
 
@@ -830,12 +833,14 @@ bootcamp radar ./my-repo
 # Machine-readable output (signals + onboarding-risk score, grade, factors)
 bootcamp radar ./my-repo --json
 
-# CI gate: exit non-zero when the onboarding-risk score exceeds the maximum
+# CI gate: exit non-zero on a partial scan or above the maximum risk score
 bootcamp radar ./my-repo --check --max-risk 40
 ```
 
 Onboarding risk is scored 0-100 where **lower is better**, so its gate is
-`--max-risk` (fail above the threshold) rather than `--min-score`.
+`--max-risk` (fail above the threshold) rather than `--min-score`. If the scan
+exceeds `--max-files`, the score is provisional and JSON sets `scanTruncated` to
+`true`.
 
 ### Change Impact ("Blast Radius")
 

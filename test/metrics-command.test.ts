@@ -101,7 +101,7 @@ describe("runMetricsCommand", () => {
 
   it("scans the repo, computes metrics, prints a report, and cleans up", async () => {
     await runMetricsCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
     expect(computeCodebaseMetricsMock).toHaveBeenCalled();
     expect(mockCleanup).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalled();
@@ -109,17 +109,17 @@ describe("runMetricsCommand", () => {
 
   it("honors a custom maxFiles", async () => {
     await runMetricsCommand("https://github.com/test/repo", { maxFiles: 123 });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 123);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 123, { probeTruncation: true });
   });
 
   it("falls back to 500 for a NaN or non-positive maxFiles so the scan cap is never disabled", async () => {
     // A NaN survives `?? 500`, so `files.length >= NaN` would silently disable
     // the cap — finiteOr guards against it and restores the 500 default.
     await runMetricsCommand("https://github.com/test/repo", { maxFiles: Number("nope") });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
     scanMock.mockClear();
     await runMetricsCommand("https://github.com/test/repo", { maxFiles: 0 });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
   });
 
   it("emits JSON when --json is set", async () => {
@@ -127,6 +127,7 @@ describe("runMetricsCommand", () => {
     const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
     const parsed = JSON.parse(printed);
     expect(parsed.repo).toBe("test/repo");
+    expect(parsed.scanTruncated).toBe(false);
     expect(parsed.filesScanned).toBe(0);
     expect(parsed.approachability.score).toBe(82);
     expect(parsed.approachability.grade).toBe("B");
@@ -142,6 +143,26 @@ describe("runMetricsCommand", () => {
     ).rejects.toThrow("process.exit");
     expect(mockExit).toHaveBeenCalledWith(1);
     expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("fails a partial scan under --check even when the score passes", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanTruncated: true });
+    await expect(
+      runMetricsCommand("https://github.com/test/repo", { json: true, check: true })
+    ).rejects.toThrow("process.exit");
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(JSON.parse(printed).scanTruncated).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("warns about partial human output without failing an informative report", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanTruncated: true });
+    await runMetricsCommand("https://github.com/test/repo", { maxFiles: 6 });
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("Partial report: --max-files 6 was exceeded");
+    expect(mockExit).not.toHaveBeenCalled();
   });
 
   it("does not exit with --check when the score meets the minimum", async () => {

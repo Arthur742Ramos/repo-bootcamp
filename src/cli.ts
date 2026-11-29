@@ -674,7 +674,8 @@ registerScanCommand({
   name: "metrics",
   description:
     "Report deterministic codebase metrics: languages, size, hotspots, and an approachability score (supports local paths)",
-  checkHelp: "Exit with code 1 if the approachability score is below --min-score (for CI)",
+  checkHelp:
+    "Exit with code 1 if the scan is partial or the approachability score is below --min-score (for CI)",
   minScoreHelp: "Minimum passing approachability score for --check (0-100)",
   jsonHelp: "Output the metrics report as JSON for machine consumption",
   run: runMetricsCommand,
@@ -720,7 +721,10 @@ program
     "Map a repository's tech stack onto a modern/stable/legacy/risky radar and score its onboarding risk (supports local paths)"
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
-  .option("--check", "Exit with code 1 if the onboarding-risk score exceeds --max-risk (for CI)")
+  .option(
+    "--check",
+    "Exit with code 1 if the scan is partial or the onboarding-risk score exceeds --max-risk (for CI)"
+  )
   .option(
     "--max-risk <score>",
     "Maximum acceptable onboarding-risk score for --check (integer 0-100)",

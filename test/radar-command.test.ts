@@ -97,7 +97,9 @@ describe("runRadarCommand", () => {
 
   it("scans once, builds the radar, prints a report, and cleans up", async () => {
     await runRadarCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledTimes(1);
+    expect(scanMock).toHaveBeenCalledExactlyOnceWith("/tmp/cloned-repo", 500, {
+      probeTruncation: true,
+    });
     expect(generateTechRadarMock).toHaveBeenCalled();
     const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
     expect(printed).toContain("Tech Radar");
@@ -111,6 +113,7 @@ describe("runRadarCommand", () => {
     const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
     const parsed = JSON.parse(printed);
     expect(parsed.repo).toBe("test/repo");
+    expect(parsed.scanTruncated).toBe(false);
     expect(parsed.onboardingRisk.score).toBe(10);
     expect(parsed.modern[0].name).toBe("TypeScript");
     expect(parsed.legacy[0].name).toBe("express");
@@ -123,6 +126,38 @@ describe("runRadarCommand", () => {
     ).rejects.toThrow("process.exit");
     expect(mockExit).toHaveBeenCalledWith(1);
     expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("fails a partial scan under --check even when the score passes", async () => {
+    scanMock.mockResolvedValue({
+      files: [],
+      stack: {},
+      readme: "x",
+      contributing: null,
+      scanTruncated: true,
+    });
+    await expect(
+      runRadarCommand("https://github.com/test/repo", { json: true, check: true })
+    ).rejects.toThrow("process.exit");
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(JSON.parse(printed).scanTruncated).toBe(true);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("warns about partial human output without failing an informative report", async () => {
+    scanMock.mockResolvedValue({
+      files: [],
+      stack: {},
+      readme: "x",
+      contributing: null,
+      scanTruncated: true,
+    });
+    await runRadarCommand("https://github.com/test/repo", { maxFiles: 6 });
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("Partial report: --max-files 6 was exceeded");
+    expect(mockExit).not.toHaveBeenCalled();
   });
 
   it("does not exit with --check when risk is within --max-risk", async () => {

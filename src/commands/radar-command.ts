@@ -14,7 +14,7 @@ export interface RadarCommandOptions {
   branch?: string;
   /** Emit the radar report as JSON for machine consumption. */
   json?: boolean;
-  /** Exit non-zero when the onboarding-risk score exceeds `maxRisk` (CI gate). */
+  /** Exit non-zero on a partial scan or when the onboarding-risk score exceeds `maxRisk` (CI gate). */
   check?: boolean;
   /** Maximum acceptable onboarding-risk score for `--check` (0-100). Defaults to 50. */
   maxRisk?: number;
@@ -87,10 +87,9 @@ export async function runRadarCommand(repoUrl: string, opts: RadarCommandOptions
   const maxRisk = finiteOr(opts.maxRisk, 50);
 
   await withResolvedRepo(repoUrl, opts, "Radar analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const scanTruncated = scan.scanTruncated === true;
     const packageJson = await readContainedFile(repoSource.path, "package.json")
       .then((content) => JSON.parse(content) as Record<string, unknown>)
       .catch(() => undefined);
@@ -113,6 +112,7 @@ export async function runRadarCommand(repoUrl: string, opts: RadarCommandOptions
           {
             repo: repoSource.repoInfo.fullName,
             filesScanned,
+            scanTruncated,
             onboardingRisk: radar.onboardingRisk,
             modern: radar.modern,
             stable: radar.stable,
@@ -124,8 +124,17 @@ export async function runRadarCommand(repoUrl: string, opts: RadarCommandOptions
         )
       );
     } else {
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial report: --max-files ${maxFiles} was exceeded. The score is provisional; increase --max-files for a complete check.`
+          )
+        );
+      }
       printReport(radar, repoSource.repoInfo.fullName, filesScanned);
     }
+
+    if (opts.check && scanTruncated) return 1;
 
     if (opts.check && radar.onboardingRisk.score > maxRisk) {
       if (!opts.json) {
