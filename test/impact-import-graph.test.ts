@@ -32,6 +32,10 @@ describe("buildImportGraph import resolution", () => {
 
   it.each([
     'module "example.invalid/m"',
+    "module (\n  example.invalid/m\n)",
+    String.raw`module (
+  "example.invalid/\x6d" // comment
+)`,
     String.raw`module "example.invalid/\x6d"`,
     "\tmodule\texample.invalid/m // comment\r\n",
   ])("resolves internal Go imports from a valid module directive: %s", async (manifest) => {
@@ -48,6 +52,9 @@ describe("buildImportGraph import resolution", () => {
   it.each([
     "module example.invalid/m extra",
     "module example.invalid/m\nmodule example.invalid/m",
+    "module (\nexample.invalid/m\nexample.invalid/other\n)",
+    "module (\nexample.invalid/m\n)\nmodule example.invalid/other",
+    "module (\nexample.invalid/m",
     'module "example.invalid/m',
     "replace (\nmodule example.invalid/m\n)",
   ])("does not use malformed or nested directives as a Go module path: %s", async (manifest) => {
