@@ -172,6 +172,25 @@ describe("buildImportGraph import resolution", () => {
     expect(graph.get("decoy/decoy.go")?.importedBy).toEqual([]);
   });
 
+  it("resolves interpreted Go import paths containing byte and Unicode escapes", async () => {
+    const { repoPath, fileInfos } = await makeRepo({
+      "go.mod": "module example.com/probe\n",
+      "a/a.go": [
+        "package a",
+        'import _ "\\x65xample.com/probe/b"',
+        'import (_ "example.com/probe/\\143"; _ "example.com/probe/\\u0064")',
+        'import _ "example.com/probe/\\U00000065"',
+      ].join("\n"),
+      "b/b.go": 'package b\nimport _ "example.com/probe/a"\n',
+      "c/c.go": "package c\n",
+      "d/d.go": "package d\n",
+      "e/e.go": "package e\n",
+    });
+    const graph = await buildImportGraph(repoPath, fileInfos);
+    expect(graph.get("a/a.go")?.imports).toEqual(["b/b.go", "c/c.go", "d/d.go", "e/e.go"]);
+    expect(graph.get("b/b.go")?.imports).toEqual(["a/a.go"]);
+  });
+
   it("resolves tsconfig `paths` aliases to their target files", async () => {
     const { repoPath, fileInfos } = await makeRepo({
       "tsconfig.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }',

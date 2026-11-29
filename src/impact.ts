@@ -61,6 +61,42 @@ function extractImports(content: string, filePath: string): string[] {
   return imports;
 }
 
+/** Decode the Go ImportSpec string before resolving it as a module path. */
+function goImportPath(spec: string): string | undefined {
+  const body = spec.slice(1, -1);
+  if (spec.startsWith("`")) return body.replace(/\r/g, "");
+  if (!body.includes("\\")) return body;
+
+  // Octal and hex escapes encode bytes, not Unicode code points.
+  const chunk =
+    /[^\\]+|\\(?:([0-7]{3})|x([\da-fA-F]{2})|u([\da-fA-F]{4})|U([\da-fA-F]{8})|([abfnrtv\\"]))/y;
+  const escaped = '\x07\b\f\n\r\t\v\\"';
+  const bytes: Buffer[] = [];
+  while (chunk.lastIndex < body.length) {
+    const match = chunk.exec(body);
+    if (!match) return undefined;
+    const [value, octal, hex, lower, upper, single] = match;
+    if (octal || hex) {
+      const byte = octal ? Number.parseInt(octal, 8) : Number.parseInt(hex, 16);
+      if (byte > 255) return undefined;
+      bytes.push(Buffer.from([byte]));
+    } else if (lower || upper) {
+      const point = Number.parseInt(lower ?? upper, 16);
+      if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return undefined;
+      bytes.push(Buffer.from(String.fromCodePoint(point)));
+    } else if (single) {
+      bytes.push(Buffer.from(escaped['abfnrtv\\"'.indexOf(single)]));
+    } else {
+      bytes.push(Buffer.from(value));
+    }
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(bytes));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Read import specs from the Go file header. Imports precede all top-level
  * declarations, and grouped specs may be separated by newlines or semicolons.
@@ -78,7 +114,7 @@ function extractGoImports(content: string): string[] {
 
   function readPath(spec: string | undefined): string | undefined {
     if (spec && (spec === "." || /^[\p{L}_]/u.test(spec))) spec = next();
-    return spec?.startsWith('"') || spec?.startsWith("`") ? spec.slice(1, -1) : undefined;
+    return spec?.startsWith('"') || spec?.startsWith("`") ? goImportPath(spec) : undefined;
   }
 
   const out: string[] = [];
