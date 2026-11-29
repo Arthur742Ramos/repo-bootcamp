@@ -10,7 +10,7 @@ export interface MetricsCommandOptions {
   branch?: string;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
-  /** Exit non-zero when the approachability score is below `minScore` (CI gate). */
+  /** Exit non-zero on a partial scan or when the approachability score is below `minScore` (CI gate). */
   check?: boolean;
   /** Minimum passing approachability score for `--check` (0-100). Defaults to 70. */
   minScore?: number;
@@ -116,7 +116,7 @@ function printReport(metrics: CodebaseMetrics, repoName: string): void {
 /**
  * Run the standalone `bootcamp metrics` command: clone/resolve the target repo,
  * scan it, compute deterministic codebase metrics, and report them (human or
- * JSON). With `--check`, exits non-zero when the approachability score is below
+ * JSON). With `--check`, exits non-zero on a partial scan or when the approachability score is below
  * `--min-score`. Reuses the same `computeCodebaseMetrics` engine that powers
  * `METRICS.md`.
  */
@@ -127,10 +127,9 @@ export async function runMetricsCommand(
   const minScore = finiteOr(opts.minScore, 70);
 
   await withResolvedRepo(repoUrl, opts, "Metrics analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const scanTruncated = scan.scanTruncated === true;
     const metrics = computeCodebaseMetrics(scan);
 
     if (opts.json) {
@@ -139,6 +138,7 @@ export async function runMetricsCommand(
           {
             repo: repoSource.repoInfo.fullName,
             filesScanned: scan.files.length,
+            scanTruncated,
             ...metrics,
           },
           null,
@@ -146,8 +146,17 @@ export async function runMetricsCommand(
         )
       );
     } else {
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial report: --max-files ${maxFiles} was exceeded. The score is provisional; increase --max-files for a complete check.`
+          )
+        );
+      }
       printReport(metrics, repoSource.repoInfo.fullName);
     }
+
+    if (opts.check && scanTruncated) return 1;
 
     if (opts.check && metrics.approachability.score < minScore) {
       if (!opts.json) {
