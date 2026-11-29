@@ -61,7 +61,8 @@ function printReport(
   orphans: string[],
   repoName: string,
   edgeCount: number,
-  top: number
+  top: number,
+  scanTruncated: boolean
 ): void {
   console.log(chalk.bold("\n🕸️  Module Coupling"));
   console.log(chalk.dim(`Repository: ${repoName}`));
@@ -86,6 +87,11 @@ function printReport(
     .slice(0, top)
     .map((m) => ({ value: m.fanOut, file: m.file }));
   printList("Orchestrators", "(import the most internal modules)", hubs, chalk.cyan, "⬇");
+
+  if (scanTruncated) {
+    console.log(chalk.dim("Orphan assessment skipped because the scan was partial.\n"));
+    return;
+  }
 
   console.log(
     chalk.bold("Possibly orphaned") +
@@ -119,11 +125,12 @@ export async function runCouplingCommand(
   const top = finiteOr(opts.top, 12, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Coupling analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
-    const graph = await buildImportGraph(repoSource.path, scan.files);
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    // An extra entry distinguishes a partial scan from one that exactly fits the cap.
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles + 1);
+    const scanTruncated = scan.files.length > maxFiles;
+    const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
+    const graph = await buildImportGraph(repoSource.path, files);
 
     const modules: ModuleCoupling[] = [...graph.entries()]
       .filter(([file]) => SOURCE_EXT.test(file))
@@ -134,15 +141,17 @@ export async function runCouplingCommand(
       }));
     const edgeCount = modules.reduce((sum, m) => sum + m.fanOut, 0);
 
-    // Orphans: fully isolated modules — they import nothing internal AND are
-    // imported by nothing (a strong, low-false-positive dead-code signal),
-    // excluding tests and tooling entry points loaded externally.
-    const orphans = modules
-      .filter(
-        (m) => m.fanIn === 0 && m.fanOut === 0 && !isTestFile(m.file) && !isConfigOrScript(m.file)
-      )
-      .map((m) => m.file)
-      .sort((a, b) => a.localeCompare(b));
+    // An unscanned module can import any of these modules, so skip orphan assessment
+    // on partial scans. On complete scans, exclude externally loaded tooling and tests.
+    const orphans = scanTruncated
+      ? []
+      : modules
+          .filter(
+            (m) =>
+              m.fanIn === 0 && m.fanOut === 0 && !isTestFile(m.file) && !isConfigOrScript(m.file)
+          )
+          .map((m) => m.file)
+          .sort((a, b) => a.localeCompare(b));
 
     if (opts.json) {
       const byFanIn = (a: ModuleCoupling, b: ModuleCoupling): number =>
@@ -153,6 +162,7 @@ export async function runCouplingCommand(
         JSON.stringify(
           {
             repo: repoSource.repoInfo.fullName,
+            scanTruncated,
             moduleCount: modules.length,
             edgeCount,
             core: [...modules]
@@ -170,7 +180,14 @@ export async function runCouplingCommand(
         )
       );
     } else {
-      printReport(modules, orphans, repoSource.repoInfo.fullName, edgeCount, top);
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial report: --max-files ${maxFiles} was exceeded. Rankings cover only the scanned entries.`
+          )
+        );
+      }
+      printReport(modules, orphans, repoSource.repoInfo.fullName, edgeCount, top, scanTruncated);
     }
   });
 }

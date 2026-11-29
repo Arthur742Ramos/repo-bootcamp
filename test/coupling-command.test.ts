@@ -117,6 +117,47 @@ describe("runCouplingCommand", () => {
     expect(printed).toContain("Orchestrators");
   });
 
+  it("marks capped JSON results as partial and does not report orphans", async () => {
+    const entries = [{ path: "src/dead.ts" }, { path: "src/unscanned.ts" }];
+    scanMock.mockResolvedValueOnce({ files: entries, readme: null, stack: {} });
+
+    await runCouplingCommand("https://github.com/test/repo", { maxFiles: 1, json: true });
+
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 2);
+    expect(buildImportGraphMock).toHaveBeenCalledWith("/tmp/cloned-repo", entries.slice(0, 1));
+    const report = JSON.parse(logSpy.mock.calls.map((c) => String(c[0])).join("\n"));
+    expect(report.scanTruncated).toBe(true);
+    expect(report.orphans).toEqual([]);
+  });
+
+  it("preserves orphan checks when the scan exactly fits the cap", async () => {
+    const entries = [{ path: "src/dead.ts" }];
+    scanMock.mockResolvedValueOnce({ files: entries, readme: null, stack: {} });
+
+    await runCouplingCommand("https://github.com/test/repo", { maxFiles: 1, json: true });
+
+    expect(buildImportGraphMock).toHaveBeenCalledWith("/tmp/cloned-repo", entries);
+    const report = JSON.parse(logSpy.mock.calls.map((c) => String(c[0])).join("\n"));
+    expect(report.scanTruncated).toBe(false);
+    expect(report.orphans).toEqual(["src/dead.ts"]);
+  });
+
+  it("explains in text why the partial report does not assess orphans", async () => {
+    scanMock.mockResolvedValueOnce({
+      files: [{ path: "src/dead.ts" }, { path: "src/unscanned.ts" }],
+      readme: null,
+      stack: {},
+    });
+
+    await runCouplingCommand("https://github.com/test/repo", { maxFiles: 1 });
+
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("Partial report: --max-files 1 was exceeded");
+    expect(printed).toContain("Orphan assessment skipped");
+    expect(printed).not.toContain("src/dead.ts");
+    expect(printed).toContain("Orchestrators");
+  });
+
   it("keeps the temporary clone with --keep-temp for remote repos", async () => {
     await runCouplingCommand("https://github.com/test/repo", { keepTemp: true });
     expect(mockCleanup).not.toHaveBeenCalled();
