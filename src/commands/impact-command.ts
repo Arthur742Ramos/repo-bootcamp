@@ -13,7 +13,7 @@ export interface ImpactCommandOptions {
   json?: boolean;
   /** When no file is given, how many key files to analyze. Defaults to 10. */
   top?: number;
-  /** Maximum files to scan. Defaults to 500. */
+  /** Maximum scan entries, including directories. Defaults to 500. */
   maxFiles?: number;
   /** Keep the temporary clone (remote repos only). */
   keepTemp?: boolean;
@@ -85,30 +85,45 @@ export async function runImpactCommand(
   const top = finiteOr(opts.top, 10, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Impact analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
-    const graph = await buildImportGraph(repoSource.path, scan.files);
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    // Read one extra entry to distinguish an exact fit from a partial scan.
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles + 1);
+    const scanTruncated = scan.files.length > maxFiles;
+    const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
+    const graph = await buildImportGraph(repoSource.path, files);
 
     const normalized = file ? normalizePath(file) : undefined;
     if (normalized && !graph.has(normalized)) {
       console.error(chalk.red(`File not found in scanned sources: ${normalized}`));
       console.error(
-        chalk.dim("Pass a repository-relative path to a scanned source file (e.g. src/index.ts).")
+        chalk.dim(
+          scanTruncated
+            ? `Increase --max-files (currently ${maxFiles}) and retry; the scan was partial.`
+            : "Pass a repository-relative path to a scanned source file (e.g. src/index.ts)."
+        )
       );
       return 1;
     }
 
-    const targets = normalized ? [normalized] : getKeyFilesForImpact(scan.files).slice(0, top);
+    const targets = normalized ? [normalized] : getKeyFilesForImpact(files).slice(0, top);
 
     const impacts: ChangeImpact[] = [];
     for (const target of targets) {
-      impacts.push(await analyzeChangeImpact(repoSource.path, scan.files, target, graph));
+      impacts.push(await analyzeChangeImpact(repoSource.path, files, target, graph));
+    }
+
+    if (!opts.json && scanTruncated) {
+      console.log(
+        chalk.yellow(
+          `Partial report: --max-files ${maxFiles} was exceeded. Results cover only the scanned entries.`
+        )
+      );
     }
 
     if (opts.json) {
-      console.log(JSON.stringify({ repo: repoSource.repoInfo.fullName, impacts }, null, 2));
+      console.log(
+        JSON.stringify({ repo: repoSource.repoInfo.fullName, scanTruncated, impacts }, null, 2)
+      );
     } else if (impacts.length === 0) {
       console.log(chalk.yellow("\n🎯 No key source files detected to analyze."));
       console.log(chalk.dim("Pass a specific file: bootcamp impact <repo> <path>\n"));
