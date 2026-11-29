@@ -815,7 +815,10 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--json", "Output the cycle report as JSON for machine consumption")
-  .option("--check", "Exit with code 1 if circular dependencies exceed --max-cycles (for CI)")
+  .option(
+    "--check",
+    "Exit 1 if cycles exceed --max-cycles or the scan exceeds --max-files (for CI)"
+  )
   .option(
     "--max-cycles <number>",
     "Maximum acceptable number of cycles for --check",

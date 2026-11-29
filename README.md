@@ -881,7 +881,7 @@ bootcamp cycles ./my-repo
 # Machine-readable output (cycles with their member files)
 bootcamp cycles ./my-repo --json
 
-# CI gate: exit non-zero if any circular dependency exists
+# CI gate: fail if a cycle exists or the scan exceeds its entry cap
 bootcamp cycles ./my-repo --check
 
 # Ratchet legacy cycles: allow up to N known groups
@@ -893,7 +893,10 @@ each other, directly or transitively) using Tarjan's algorithm on the same
 import graph as `coupling` and `IMPACT.md`. Each cycle is shown as a ring
 (`a.ts → b.ts → a.ts`). Test files are excluded. Circular imports are a
 common source of fragile load order and hard-to-test modules, so `--check`
-makes a useful CI guardrail.
+makes a useful CI guardrail. If the scan finds more entries than `--max-files`
+(default 500, counting directories as well as files), the report is partial
+and `--check` exits 1 even if no cycles were found. JSON reports expose this
+as `scanTruncated`. Raise `--max-files` and rerun the check.
 
 ### Preflight ("Can My Machine Build This?")
 
