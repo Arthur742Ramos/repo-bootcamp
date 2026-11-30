@@ -20,9 +20,13 @@ export interface ImpactCommandOptions {
   verbose?: boolean;
 }
 
-/** Normalize a user-supplied path to match the forward-slash scan keys. */
+/** Normalize simple path aliases without resolving the path on disk. */
 function normalizePath(file: string): string {
-  return file.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+  return file
+    .replace(/\\/g, "/")
+    .replace(/\/+/g, "/")
+    .replace(/(^|\/)\.(?=\/)/g, "")
+    .replace(/^\/+/, "");
 }
 
 function plural(count: number, noun: string): string {
