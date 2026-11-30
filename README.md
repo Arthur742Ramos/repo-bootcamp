@@ -795,9 +795,12 @@ bootcamp security ./my-repo
 # Machine-readable output (findings, protections, deps, score)
 bootcamp security ./my-repo --json
 
-# CI gate: exit non-zero when the security score is below the minimum (default 70)
+# CI gate: fail on a partial scan or a score below the minimum (default 70)
 bootcamp security ./my-repo --check --min-score 80
 ```
+
+When the scan exceeds `--max-files`, the score is provisional and JSON sets
+`scanTruncated` to `true`. Increase the file cap before relying on the report.
 
 ### Dependency Report
 
