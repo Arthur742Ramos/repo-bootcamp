@@ -171,15 +171,18 @@ describe("runImpactCommand", () => {
     expect(mockExit).toHaveBeenCalledWith(1);
   });
 
-  it("normalizes a ./-prefixed file path against the scan keys", async () => {
-    await runImpactCommand("https://github.com/test/repo", "./src/cli.ts", {});
-    expect(analyzeChangeImpactMock).toHaveBeenCalledWith(
-      "/tmp/cloned-repo",
-      expect.anything(),
-      "src/cli.ts",
-      expect.anything()
-    );
-  });
+  it.each(["./src/cli.ts", "././src/./cli.ts", "src//cli.ts", ".\\src\\.\\cli.ts"])(
+    "matches the path alias %s to its canonical scan key",
+    async (file) => {
+      await runImpactCommand("https://github.com/test/repo", file, {});
+      expect(analyzeChangeImpactMock).toHaveBeenCalledWith(
+        "/tmp/cloned-repo",
+        expect.anything(),
+        "src/cli.ts",
+        expect.anything()
+      );
+    }
+  );
 
   it("exits 1 (and still cleans up) when the file is not in the scan", async () => {
     await expect(
