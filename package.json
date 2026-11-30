@@ -153,7 +153,7 @@
     "src/**/*.{ts,tsx}": "eslint --fix"
   },
   "dependencies": {
-    "@github/copilot-sdk": "1.0.14",
+    "@github/copilot-sdk": "1.0.34",
     "brace-expansion": "5.1.0",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
