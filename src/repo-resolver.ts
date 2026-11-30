@@ -137,6 +137,12 @@ export async function resolveRepo(
       throw error;
     }
 
+    if (branch) {
+      console.warn(
+        "Warning: --branch does not select a branch for local paths. Analyzing the current working tree; use a checkout of the desired branch."
+      );
+    }
+
     // Check if it's a git repo and warn if not
     const isGit = await isGitRepo(absolutePath);
     if (!isGit) {

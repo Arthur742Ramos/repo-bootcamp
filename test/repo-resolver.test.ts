@@ -165,6 +165,21 @@ describe("resolveRepo", () => {
     expect(result.repoInfo.repo).toBe("test-local-repo-resolve");
   });
 
+  it("warns when a branch is passed with a local path without altering the source", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await resolveRepo(testLocalRepo);
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("--branch"));
+      const result = await resolveRepo(testLocalRepo, process.cwd(), "elsewhere");
+      expect(result.path).toBe(resolve(testLocalRepo));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("--branch does not select a branch for local paths")
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("should not delete local repo on cleanup", async () => {
     const result = await resolveRepo(testLocalRepo);
     await result.cleanup();
