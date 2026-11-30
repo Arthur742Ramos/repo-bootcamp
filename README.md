@@ -497,6 +497,10 @@ bootcamp ./path/to/local/repo --no-clone
 
 `<repo-url>` can be a GitHub, GitLab, or Bitbucket repository URL.
 
+For local paths, Bootcamp analyzes the current working tree, not the branch
+named by `--branch`. To inspect a different branch, pass a checkout of that
+branch. Bootcamp does not switch branches in your local checkout.
+
 ### Fast Mode
 
 ```bash
