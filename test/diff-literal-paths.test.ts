@@ -98,6 +98,29 @@ describe("literal Git changed paths", () => {
     }
   );
 
+  it("counts a Git object type change as a modified path", async () => {
+    const dir = await fixture();
+    const path = "café helper.txt";
+    await writeFile(join(dir, path), "regular file\n");
+    commit(dir, "regular file");
+    const base = git(dir, ["rev-parse", "HEAD"]).trim();
+
+    // Stage a symlink object without requiring filesystem symlink privileges on Windows.
+    const target = git(dir, ["rev-parse", "HEAD:package.json"]).trim();
+    git(dir, ["update-index", "--cacheinfo", "120000", target, path]);
+    git(dir, ["commit", "--no-gpg-sign", "-m", "replace file with symlink"]);
+
+    expect(git(dir, ["diff", "--name-status", "-z", `${base}...HEAD`])).toBe(`T\0${path}\0`);
+    expect(await getChangedFiles(dir, base, "HEAD")).toEqual({
+      added: [],
+      removed: [],
+      modified: [path],
+    });
+    const summary = await analyzeDiff(dir, base);
+    expect(summary.filesChanged).toBe(1);
+    expect(summary.filesModified).toEqual([path]);
+  });
+
   it("consumes native rename/copy source fields and retains destination ordering", async () => {
     const dir = await fixture();
     await writeFile(join(dir, "old.txt"), "rename literal\n".repeat(40));

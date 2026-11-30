@@ -175,6 +175,7 @@ export async function getChangedFiles(
           removed.push(path);
           break;
         case "M":
+        case "T": // Git object type change at the same path.
         case "R":
         case "C":
           modified.push(path);
