@@ -8,7 +8,7 @@ import chalk from "chalk";
 
 import { readContainedFile } from "../fs-safe.js";
 import { parseJsonc } from "../jsonc.js";
-import { scanTomlMetadata } from "../toml-metadata-scan.js";
+import { scanTomlMetadata, type TomlMetadataValue } from "../toml-metadata-scan.js";
 import { withResolvedRepo } from "./_shared.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
 import { resolveScanRoot } from "../services/scan-scope.js";
@@ -181,6 +181,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function pyprojectPythonRequirement(content: string): string | null {
+  const { root, complete } = scanTomlMetadata(content);
+  if (!complete) return null;
+
+  const readString = (...path: string[]): string | null => {
+    let value: TomlMetadataValue | undefined = root;
+    for (const key of path) value = value instanceof Map ? value.get(key) : undefined;
+    return typeof value === "string" ? value.trim() || null : null;
+  };
+
+  return (
+    readString("project", "requires-python") ??
+    readString("tool", "poetry", "dependencies", "python")
+  );
+}
+
 /** Collect declared toolchain requirements from the target repo. */
 export async function gatherRequirements(repoPath: string): Promise<ToolRequirement[]> {
   const reqs: ToolRequirement[] = [];
@@ -233,28 +249,15 @@ export async function gatherRequirements(repoPath: string): Promise<ToolRequirem
   // Python — pyproject requires-python / poetry python, else .python-version.
   const pyproject = await readText(repoPath, "pyproject.toml");
   const pythonVersionFile = await readText(repoPath, ".python-version");
-  let pyReq: string | null = null;
-  let pySource = "";
-  if (pyproject) {
-    const m =
-      pyproject.match(/requires-python\s*=\s*["']([^"']+)["']/) ||
-      pyproject.match(/^python\s*=\s*["']([^"']+)["']/m);
-    if (m) {
-      pyReq = m[1];
-      pySource = "pyproject.toml";
-    }
-  }
-  if (!pyReq && pythonVersionFile) {
-    pyReq = pythonVersionFile;
-    pySource = ".python-version";
-  }
+  const declaredPython = pyproject ? pyprojectPythonRequirement(pyproject) : null;
+  const pyReq = declaredPython ?? pythonVersionFile;
   if (pyReq) {
     reqs.push({
       tool: "Python",
       commands: ["python3", "python"],
       versionArgs: ["--version"],
       required: pyReq,
-      source: pySource,
+      source: declaredPython ? "pyproject.toml" : ".python-version",
       installUrl: "https://www.python.org/downloads/",
     });
   }
