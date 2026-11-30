@@ -116,7 +116,7 @@ describe("runSecurityCommand", () => {
 
   it("scans the repo, analyzes security, prints a report, and cleans up", async () => {
     await runSecurityCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
     expect(analyzeSecurityPatternsMock).toHaveBeenCalled();
     expect(mockCleanup).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalled();
@@ -124,7 +124,7 @@ describe("runSecurityCommand", () => {
 
   it("honors a custom maxFiles", async () => {
     await runSecurityCommand("https://github.com/test/repo", { maxFiles: 50 });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 50);
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 50, { probeTruncation: true });
   });
 
   it("emits JSON when --json is set", async () => {
@@ -133,6 +133,7 @@ describe("runSecurityCommand", () => {
     const parsed = JSON.parse(printed);
     expect(parsed.repo).toBe("test/repo");
     expect(parsed.filesScanned).toBe(0);
+    expect(parsed.scanTruncated).toBe(false);
     expect(parsed.score).toBe(90);
     expect(parsed.grade).toBe("A");
     expect(Array.isArray(parsed.findings)).toBe(true);
@@ -152,6 +153,19 @@ describe("runSecurityCommand", () => {
     analyzeSecurityPatternsMock.mockResolvedValue(makeAnalysis(90));
     await runSecurityCommand("https://github.com/test/repo", { check: true, minScore: 70 });
     expect(mockExit).not.toHaveBeenCalled();
+  });
+
+  it("flags a partial report and fails the gate even with a passing score", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanTruncated: true });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { check: true, json: true, minScore: 0 })
+    ).rejects.toThrow("process.exit");
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({
+      scanTruncated: true,
+      score: 90,
+    });
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
   });
 
   it("resolves and reports on a local path", async () => {

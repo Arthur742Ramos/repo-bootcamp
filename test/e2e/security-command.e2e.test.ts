@@ -83,6 +83,24 @@ describe("security command", () => {
     expect(parsed.securityDeps.some((d: { name: string }) => d.name === "helmet")).toBe(true);
   }, 60_000);
 
+  it("fails a partial CI check but accepts a complete scan at the exact file cap", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-security-e2e-"));
+    tempDirs.push(tempDir);
+    const repoPath = await createRepo(tempDir, {
+      "one.ts": "export const one = 1;",
+      "two.ts": "export const two = 2;",
+    });
+    const args = ["security", repoPath, "--json", "--check", "--min-score", "0", "--max-files"];
+
+    const partial = await runCli([...args, "1"]);
+    expect(partial.exitCode).toBe(1);
+    expect(JSON.parse(partial.stdout)).toMatchObject({ filesScanned: 1, scanTruncated: true });
+
+    const complete = await runCli([...args, "2"]);
+    expect(complete.exitCode).toBe(0);
+    expect(JSON.parse(complete.stdout)).toMatchObject({ filesScanned: 2, scanTruncated: false });
+  }, 60_000);
+
   it("accepts both inclusive --min-score bounds for a report scoring 100", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-security-e2e-"));
     tempDirs.push(tempDir);

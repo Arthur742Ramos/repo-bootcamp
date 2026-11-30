@@ -652,7 +652,8 @@ registerScanCommand({
   name: "scan",
   description:
     "Scan a repository once and report a combined health + metrics + security dashboard, gated on the lowest of the three scores (supports local paths)",
-  checkHelp: "Fail below --min-score or, with --baseline, beyond --max-regression (for CI)",
+  checkHelp:
+    "Fail on a partial scan, below --min-score, or beyond --max-regression with --baseline (for CI)",
   minScoreHelp:
     "Minimum passing score for --check, applied to the lowest of the three scores (0-100)",
   jsonHelp: "Output the combined report (all three analyses plus a score summary) as JSON",
@@ -685,7 +686,8 @@ registerScanCommand({
   name: "security",
   description:
     "Run deterministic security pattern analysis: findings, protections, and a 0-100 score (supports local paths)",
-  checkHelp: "Exit with code 1 if the security score is below --min-score (for CI)",
+  checkHelp:
+    "Exit with code 1 if the scan is partial or the security score is below --min-score (for CI)",
   minScoreHelp: "Minimum passing security score for --check (0-100)",
   jsonHelp: "Output the security report as JSON for machine consumption",
   run: runSecurityCommand,

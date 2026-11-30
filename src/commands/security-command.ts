@@ -16,7 +16,7 @@ export interface SecurityCommandOptions {
   branch?: string;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
-  /** Exit non-zero when the security score is below `minScore` (CI gate). */
+  /** Exit non-zero on a partial scan or when the security score is below `minScore`. */
   check?: boolean;
   /** Minimum passing score for `--check` (0-100). Defaults to 70. */
   minScore?: number;
@@ -119,8 +119,8 @@ function printReport(analysis: SecurityAnalysis, repoName: string, filesScanned:
 /**
  * Run the standalone `bootcamp security` command: clone/resolve the target
  * repo, scan it, run the deterministic security pattern analysis, and report
- * it (human or JSON). With `--check`, exits non-zero when the score is below
- * `--min-score`. Reuses the same `analyzeSecurityPatterns` engine that powers
+ * it (human or JSON). With `--check`, exits non-zero on a partial scan or when
+ * the score is below `--min-score`. Reuses the same `analyzeSecurityPatterns` engine that powers
  * `SECURITY.md` — mirroring `bootcamp health` and `bootcamp metrics`.
  */
 export async function runSecurityCommand(
@@ -130,10 +130,9 @@ export async function runSecurityCommand(
   const minScore = finiteOr(opts.minScore, 70);
 
   await withResolvedRepo(repoUrl, opts, "Security analysis failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(
-      repoSource.path,
-      finiteOr(opts.maxFiles, 500, { min: 1 })
-    );
+    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const scanTruncated = scan.scanTruncated === true;
     const packageJson = await readContainedFile(repoSource.path, "package.json")
       .then((content) => JSON.parse(content) as Record<string, unknown>)
       .catch(() => undefined);
@@ -146,6 +145,7 @@ export async function runSecurityCommand(
           {
             repo: repoSource.repoInfo.fullName,
             filesScanned,
+            scanTruncated,
             grade: getSecurityGrade(analysis.score, analysis.sourceFilesScanned),
             ...analysis,
           },
@@ -154,8 +154,17 @@ export async function runSecurityCommand(
         )
       );
     } else {
+      if (scanTruncated) {
+        console.log(
+          chalk.yellow(
+            `Partial report: --max-files ${maxFiles} was exceeded. The score is provisional; increase --max-files for a complete check.`
+          )
+        );
+      }
       printReport(analysis, repoSource.repoInfo.fullName, filesScanned);
     }
+
+    if (opts.check && scanTruncated) return 1;
 
     if (opts.check && analysis.score < minScore) {
       if (!opts.json) {
