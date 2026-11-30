@@ -264,7 +264,8 @@ export async function gatherRequirements(repoPath: string): Promise<ToolRequirem
 
   // Go — the `go` directive in go.mod.
   const gomod = await readText(repoPath, "go.mod");
-  const goMatch = gomod?.match(/^go\s+(\d+\.\d+(?:\.\d+)?)/m);
+  // go.mod permits horizontal whitespace around a directive; newlines separate directives.
+  const goMatch = gomod?.match(/^[ \t\r]*go[ \t\r]+(\d+\.\d+(?:\.\d+)?)/m);
   if (goMatch) {
     reqs.push({
       tool: "Go",

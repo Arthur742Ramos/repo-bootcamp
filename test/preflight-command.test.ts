@@ -175,6 +175,20 @@ describe("gatherRequirements", () => {
     expect(byTool["Go"]).toMatchObject({ required: "1.21", source: "go.mod" });
   });
 
+  it("collects an indented Go requirement on its own CRLF line", async () => {
+    const dir = await repoWith({
+      "go.mod": "module example.org/fixture\r\n\r\n \tgo\t1.24.0 // minimum\r\n",
+    });
+    expect(await gatherRequirements(dir)).toEqual([
+      expect.objectContaining({ tool: "Go", required: "1.24.0", source: "go.mod" }),
+    ]);
+  });
+
+  it("does not read a Go version across a directive line boundary", async () => {
+    const dir = await repoWith({ "go.mod": "module example.org/fixture\ngo\n1.24.0\n" });
+    expect(await gatherRequirements(dir)).toEqual([]);
+  });
+
   it.each([
     {
       manifest: '# requires-python = ">=900"\n[project]\nrequires-python = ">=3.10"\n',
