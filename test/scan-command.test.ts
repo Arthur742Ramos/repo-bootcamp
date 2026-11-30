@@ -190,6 +190,7 @@ describe("runScanCommand", () => {
     const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
     const parsed = JSON.parse(printed);
     expect(parsed.repo).toBe("test/repo");
+    expect(parsed.scanTruncated).toBe(false);
     expect(parsed.scores.health.score).toBe(88);
     expect(parsed.scores.metrics.score).toBe(82);
     expect(parsed.scores.security.score).toBe(100);
@@ -213,6 +214,32 @@ describe("runScanCommand", () => {
   it("does not exit with --check when all three meet the minimum", async () => {
     await runScanCommand("https://github.com/test/repo", { check: true, minScore: 70 });
     expect(mockExit).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("reports a partial scan and only fails with --check=%s", async (check) => {
+    scanMock.mockResolvedValueOnce({ files: [{}], stack: { languages: [] }, scanTruncated: true });
+    const run = runScanCommand("https://github.com/test/repo", {
+      json: true,
+      check,
+      minScore: 0,
+      maxFiles: 1,
+    });
+    if (check) {
+      await expect(run).rejects.toThrow("process.exit");
+      expect(mockExit).toHaveBeenCalledWith(1);
+    } else {
+      await run;
+      expect(mockExit).not.toHaveBeenCalled();
+    }
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 1, { probeTruncation: true });
+    expect(JSON.parse(String(logSpy.mock.calls[0]?.[0])).scanTruncated).toBe(true);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("warns in the human report when scores are provisional", async () => {
+    scanMock.mockResolvedValueOnce({ files: [{}], stack: { languages: [] }, scanTruncated: true });
+    await runScanCommand("https://github.com/test/repo", { maxFiles: 1 });
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Scores are provisional"));
   });
 
   it("keeps the temporary clone with --keep-temp for remote repos", async () => {
