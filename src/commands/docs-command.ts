@@ -5,6 +5,13 @@ import { fixDocumentation } from "../docs-fixer.js";
 import { isLocalPath } from "../repo-resolver.js";
 import { withResolvedRepo } from "./_shared.js";
 
+function reportUnavailableReadme(check?: boolean): number {
+  console.error(
+    chalk.yellow("No readable, nonempty README found. Documentation drift was not checked.")
+  );
+  return check ? 1 : 0;
+}
+
 /**
  * Run the docs analysis/fix command
  */
@@ -35,6 +42,7 @@ export async function runDocsCommand(
     console.log(chalk.dim(`Analyzing: ${repoSource.repoInfo.fullName}`));
     const repoPath = repoSource.path;
     let analysis = await analyzeDocumentation(repoPath);
+    if (analysis.readmeUnavailable) return reportUnavailableReadme(opts.check);
 
     console.log(chalk.bold("\n📋 Analysis Results\n"));
 
@@ -134,6 +142,7 @@ export async function runDocsCommand(
 
       if (fixResult.changesApplied > 0) {
         analysis = await analyzeDocumentation(repoPath);
+        if (analysis.readmeUnavailable) return reportUnavailableReadme(opts.check);
         if (!analysis.isStale) {
           console.log(chalk.green("   ✅ Documentation is up to date after fixes!"));
         } else {

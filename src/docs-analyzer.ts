@@ -48,6 +48,8 @@ export interface BadgeIssue {
 }
 
 export interface DocsAnalysisResult {
+  /** No readable, nonempty README was available for comparison. */
+  readmeUnavailable?: true;
   versionMismatches: VersionMismatch[];
   frameworkIssues: FrameworkIssue[];
   cliDrift: CLIDrift[];
@@ -479,6 +481,19 @@ export async function analyzeBadges(repoPath: string): Promise<BadgeIssue[]> {
  * Run full docs analysis on a repository
  */
 export async function analyzeDocumentation(repoPath: string): Promise<DocsAnalysisResult> {
+  if ((await getReadme(repoPath)) === null) {
+    return {
+      readmeUnavailable: true,
+      versionMismatches: [],
+      frameworkIssues: [],
+      cliDrift: [],
+      prerequisiteIssues: [],
+      badgeIssues: [],
+      isStale: false,
+      summary: { errors: 0, warnings: 0, ok: 0 },
+    };
+  }
+
   const [versionMismatches, frameworkIssues, cliDrift, prerequisiteIssues, badgeIssues] =
     await Promise.all([
       analyzeVersionMismatches(repoPath),
