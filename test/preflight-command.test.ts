@@ -175,6 +175,41 @@ describe("gatherRequirements", () => {
     expect(byTool["Go"]).toMatchObject({ required: "1.21", source: "go.mod" });
   });
 
+  it.each([
+    {
+      manifest: '# requires-python = ">=900"\n[project]\nrequires-python = ">=3.10"\n',
+      required: ">=3.10",
+      source: "pyproject.toml",
+    },
+    {
+      manifest: '[tool.example]\nrequires-python = ">=900"\npython = ">=900"\n',
+      required: "3.11.0",
+      source: ".python-version",
+    },
+    {
+      manifest:
+        '[tool.example]\nnotes = """\nrequires-python = ">=900"\n"""\n' +
+        '[tool.poetry.dependencies]\n  python = "^3.10"\n',
+      required: "^3.10",
+      source: "pyproject.toml",
+    },
+    {
+      manifest:
+        '[tool.poetry.dependencies]\npython = "^3.10"\n' +
+        '[project]\n"requires-python" = ">=3.12"\n',
+      required: ">=3.12",
+      source: "pyproject.toml",
+    },
+  ])(
+    "uses only declared Python constraints: $source $required",
+    async ({ manifest, required, source }) => {
+      const dir = await repoWith({ "pyproject.toml": manifest, ".python-version": "3.11.0\n" });
+      expect(await gatherRequirements(dir)).toEqual([
+        expect.objectContaining({ tool: "Python", required, source }),
+      ]);
+    }
+  );
+
   it("falls back to .nvmrc for Node when engines.node is absent", async () => {
     const dir = await repoWith({ ".nvmrc": "20.11.0\n" });
     const reqs = await gatherRequirements(dir);
