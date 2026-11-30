@@ -253,7 +253,7 @@ export async function runTasksCommand(repoUrl: string, opts: TasksCommandOptions
             repo: repoSource.repoInfo.fullName,
             category: category ?? null,
             ...(scope.subdir ? { subdir: scope.subdir } : {}),
-            gettingStarted: suggestGettingStarted(all).map((t) => t.command),
+            gettingStarted: category ? [] : suggestGettingStarted(all).map((t) => t.command),
             tasks,
           },
           null,
