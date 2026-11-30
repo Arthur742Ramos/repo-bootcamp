@@ -179,7 +179,7 @@
     "@vitest/coverage-v8": "^5.1.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
-    "eslint-config-prettier": "^10.1.8",
+    "eslint-config-prettier": "^10.1.9",
     "prettier": "^3.9.10",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
