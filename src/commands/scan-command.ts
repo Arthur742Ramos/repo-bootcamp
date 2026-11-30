@@ -30,7 +30,7 @@ export interface ScanCommandOptions {
   checkReadiness?: boolean;
   /** Emit the combined report as JSON for machine consumption. */
   json?: boolean;
-  /** Exit non-zero when the lowest of the three scores is below `minScore`. */
+  /** Exit non-zero on a partial scan or when the lowest score is below `minScore`. */
   check?: boolean;
   /** Minimum passing score for `--check` (0-100). Defaults to 70. */
   minScore?: number;
@@ -176,7 +176,8 @@ function printReport(
  * dashboard (or `--json`). With `--check`, exits non-zero when the lowest of the
  * three *higher-is-better* scores (health/metrics/security) is below
  * `--min-score`; onboarding risk is shown but, being lower-is-better, is not
- * part of the absolute gate. With --baseline, --check also gates deterioration
+ * part of the absolute gate. A partial scan cannot pass a gate or be compared.
+ * With --baseline, --check also gates deterioration
  * in all four scores, respecting the lower-is-better onboarding-risk direction.
  * Add --check-readiness to gate individual readiness status deterioration too.
  */
@@ -223,7 +224,8 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
   }
 
   await withResolvedRepo(repoUrl, opts, "Scan failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles);
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const scanTruncated = scan.scanTruncated === true;
     const packageJson = await readContainedFile(repoSource.path, "package.json")
       .then((content) => JSON.parse(content) as Record<string, unknown>)
       .catch(() => undefined);
@@ -247,6 +249,7 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
       metadata,
       repo: repoSource.repoInfo.fullName,
       filesScanned,
+      scanTruncated,
       scores: {
         health: { score: health.score, grade: health.grade },
         metrics: { score: metrics.approachability.score, grade: metrics.approachability.grade },
@@ -262,15 +265,26 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
       security,
       onboardingRisk: radar.onboardingRisk,
     };
-    const comparison = baseline
-      ? compareScanSnapshots(baseline, report, opts.maxRegression ?? 0)
-      : undefined;
+    const comparison =
+      baseline && !scanTruncated
+        ? compareScanSnapshots(baseline, report, opts.maxRegression ?? 0)
+        : undefined;
     if (opts.json) {
       console.log(JSON.stringify({ ...report, ...(comparison && { comparison }) }, null, 2));
     } else {
       printReport(health, metrics, security, radar, repoSource.repoInfo.fullName, filesScanned);
+      if (scanTruncated) {
+        console.error(
+          chalk.yellow(
+            "Scan hit --max-files. Scores are provisional; raise the limit for a complete scan."
+          )
+        );
+        if (baseline) console.error(chalk.yellow("Baseline comparison was not performed."));
+      }
       if (comparison) console.log(formatScanComparison(comparison));
     }
+
+    if (scanTruncated && (opts.check || baseline)) return 1;
 
     const scoreRegressed = opts.check && comparison?.regressed;
     const readinessRegressed = opts.checkReadiness && comparison?.readinessRegressed;

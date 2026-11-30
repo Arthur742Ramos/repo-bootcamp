@@ -79,6 +79,25 @@ describe("scan baseline validation", () => {
       "Invalid baseline scan report"
     );
   });
+  it("rejects explicitly partial and ambiguous legacy baselines", () => {
+    expect(() => parseScanSnapshot({ ...snapshot(), scanTruncated: true }, metadata)).toThrow(
+      "Baseline scan may be incomplete"
+    );
+    const exact = { ...snapshot(), filesScanned: metadata.maxFiles };
+    expect(() => parseScanSnapshot(exact, metadata)).toThrow("Baseline scan may be incomplete");
+    const complete = { ...exact, scanTruncated: false };
+    const parsed = parseScanSnapshot(complete, metadata);
+    expect(parsed).toEqual(complete);
+    expect(compareScanSnapshots(parsed, complete).regressed).toBe(false);
+  });
+  it("rejects malformed completeness fields and above-limit counts", () => {
+    expect(() => parseScanSnapshot({ ...snapshot(), scanTruncated: "false" }, metadata)).toThrow(
+      "Invalid baseline scan report"
+    );
+    expect(() =>
+      parseScanSnapshot({ ...snapshot(), filesScanned: metadata.maxFiles + 1 }, metadata)
+    ).toThrow("Invalid baseline scan report");
+  });
   it("rejects duplicated or unknown readiness statuses", () => {
     const input = snapshot();
     input.health.checks.push(input.health.checks[0]);

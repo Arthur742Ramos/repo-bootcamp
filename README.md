@@ -671,7 +671,14 @@ accepts finite values from 0 to 100 (default 0). Use `--min-score 0` when only t
 regression gate is wanted.
 
 JSON reports include `metadata` (schema version, analyzer release version, scan
-limit) and add `comparison` when a baseline is supplied. Each compared score has
+limit) and `scanTruncated`. If the scan omits files because of `--max-files`,
+scores are provisional, `--check` exits nonzero, and a requested baseline
+comparison exits nonzero without reporting deltas. Exactly reaching the limit
+does not count as truncation if no files were omitted. Raise the limit for both
+scans and regenerate the baseline if necessary. Legacy snapshots at the limit
+without `scanTruncated` cannot establish completeness and are rejected.
+
+A completed baseline comparison adds `comparison`. Each compared score has
 `before`, `after`, signed `delta`, nonnegative `regression` and
 `exceedsTolerance`; `comparison.regressed` summarizes the regression gate, not the
 absolute floor. `comparison.readinessRegressed` reports whether any readiness

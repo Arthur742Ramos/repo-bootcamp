@@ -17,6 +17,7 @@ export interface ScanSnapshot {
   metadata: ScanMetadata;
   repo: string;
   filesScanned: number;
+  scanTruncated?: boolean;
   scores: Record<ScanMeasure, { score: number }>;
   health: { checks: { id: string; label: string; status: HealthStatus }[] };
 }
@@ -69,11 +70,23 @@ export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanS
     !value.repo ||
     !Number.isSafeInteger(value.filesScanned) ||
     (value.filesScanned as number) < 0 ||
+    (value.filesScanned as number) > expected.maxFiles ||
+    (value.scanTruncated !== undefined && typeof value.scanTruncated !== "boolean") ||
     !record(value.scores) ||
     !record(value.health) ||
     !Array.isArray(value.health.checks)
   ) {
     throw new Error("Invalid baseline scan report.");
+  }
+  // Legacy reports below the limit are still usable. At the limit they cannot
+  // distinguish an exact fit from a scan that silently discarded files.
+  if (
+    value.scanTruncated === true ||
+    (value.scanTruncated === undefined && value.filesScanned === expected.maxFiles)
+  ) {
+    throw new Error(
+      "Baseline scan may be incomplete. Regenerate it with a limit that covers the repository."
+    );
   }
   const scores = {} as ScanSnapshot["scores"];
   for (const measure of SCAN_MEASURES) {
@@ -101,6 +114,7 @@ export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanS
     metadata: { ...expected },
     repo: value.repo,
     filesScanned: value.filesScanned as number,
+    ...(value.scanTruncated === false && { scanTruncated: false }),
     scores,
     health: { checks },
   };
