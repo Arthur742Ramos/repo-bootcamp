@@ -2,9 +2,13 @@ import { execFileSync } from "child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
-import { parseCodeowners, ownersForPath } from "../src/commands/owners-command.js";
+import {
+  parseCodeowners,
+  ownersForPath,
+  runOwnersCommand,
+} from "../src/commands/owners-command.js";
 
 describe("parseCodeowners", () => {
   it("parses rules, skipping comments and blank lines", () => {
@@ -140,6 +144,37 @@ describe("ownersForPath", () => {
         expect(actual, pattern).toEqual(native);
       }
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("owners report", () => {
+  it("distinguishes an empty higher-priority CODEOWNERS from a missing file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bootcamp-owners-report-"));
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const report = () => log.mock.calls.flat().join("\n");
+    try {
+      await runOwnersCommand(root, {});
+      expect(report()).toContain("No CODEOWNERS file found.");
+
+      await mkdir(join(root, ".github"));
+      await writeFile(join(root, ".github", "CODEOWNERS"), "");
+      await writeFile(join(root, "CODEOWNERS"), "* @fallback\n");
+      log.mockClear();
+      await runOwnersCommand(root, {});
+      expect(report()).toContain(".github/CODEOWNERS contains no usable ownership rules.");
+      expect(report()).not.toContain("No CODEOWNERS file found.");
+      expect(report()).not.toContain("@fallback");
+
+      log.mockClear();
+      await runOwnersCommand(root, { json: true });
+      expect(JSON.parse(report())).toMatchObject({
+        codeownersPath: ".github/CODEOWNERS",
+        rules: [],
+      });
+    } finally {
+      log.mockRestore();
       await rm(root, { recursive: true, force: true });
     }
   });
