@@ -99,7 +99,7 @@ describe("runTasksCommand", () => {
     expect(parsed.tasks.map((t: { name: string }) => t.name)).toEqual(["build", "test"]);
   });
 
-  it("filters by --category", async () => {
+  it("filters by --category without including the full getting-started sequence", async () => {
     const dir = await repoWith({
       "package.json": JSON.stringify({ scripts: { build: "tsc", test: "vitest run" } }),
     });
@@ -109,6 +109,7 @@ describe("runTasksCommand", () => {
 
     const parsed = JSON.parse(logSpy.mock.calls.map((c) => String(c[0])).join("\n"));
     expect(parsed.category).toBe("test");
+    expect(parsed.gettingStarted).toEqual([]);
     expect(parsed.tasks.map((t: { name: string }) => t.name)).toEqual(["test"]);
   });
 
