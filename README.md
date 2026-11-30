@@ -616,6 +616,9 @@ bootcamp docs ./my-repo --fix --check
 bootcamp docs ./my-repo --check
 ```
 
+If no readable, nonempty README is available, drift cannot be checked and
+`--check` exits nonzero. `--fix` does not create a README.
+
 Flags version mismatches, undocumented frameworks/prerequisites, CLI drift, and
 broken badges. Pair `--check` with `--fix` to apply available repairs, then fail
 the gate only if issues remain. `--fix` requires a local checkout so repairs are
