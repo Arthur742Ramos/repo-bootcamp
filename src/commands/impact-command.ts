@@ -86,6 +86,12 @@ export async function runImpactCommand(
   file: string | undefined,
   opts: ImpactCommandOptions
 ): Promise<void> {
+  const normalized = file === undefined ? undefined : normalizePath(file);
+  if (normalized === "") {
+    console.error(chalk.red("Pass a repository-relative path to a source file."));
+    process.exit(1);
+    return;
+  }
   const top = finiteOr(opts.top, 10, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Impact analysis failed", async (repoSource) => {
@@ -96,7 +102,6 @@ export async function runImpactCommand(
     const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
     const graph = await buildImportGraph(repoSource.path, files);
 
-    const normalized = file ? normalizePath(file) : undefined;
     if (normalized && !graph.has(normalized)) {
       console.error(chalk.red(`File not found in scanned sources: ${normalized}`));
       console.error(
