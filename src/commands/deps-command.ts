@@ -103,6 +103,8 @@ export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions):
         console.log(
           JSON.stringify({ repo: repoSource.repoInfo.fullName, dependencies: null }, null, 2)
         );
+      } else if (opts.diagram) {
+        console.log('graph TD\n  empty["No recognized dependency manifest found."]');
       } else {
         console.log(chalk.yellow("\n📦 No recognized dependency manifest found."));
         console.log(

@@ -118,6 +118,16 @@ describe("runDepsCommand", () => {
     expect(mockExit).not.toHaveBeenCalled();
   });
 
+  it("emits a Mermaid graph when no manifest is found with --diagram", async () => {
+    extractDependenciesMock.mockResolvedValue(null);
+    await runDepsCommand("https://github.com/test/repo", { diagram: true });
+    expect(logSpy).toHaveBeenCalledExactlyOnceWith(
+      'graph TD\n  empty["No recognized dependency manifest found."]'
+    );
+    expect(mockCleanup).toHaveBeenCalled();
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
   it("emits null dependencies as JSON when no manifest is found", async () => {
     extractDependenciesMock.mockResolvedValue(null);
     await runDepsCommand("https://github.com/test/repo", { json: true });
