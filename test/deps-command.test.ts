@@ -76,7 +76,19 @@ describe("runDepsCommand", () => {
     expect(printed).toContain("Dependencies");
     expect(printed).toContain("express");
     expect(printed).toContain("vitest");
+    expect(printed).not.toContain("Peer dependencies");
     expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("lists peer names and versions for a single npm manifest", async () => {
+    const deps = makeDeps();
+    deps.peer = [{ name: "react", version: "^19.0.0", type: "peer" }];
+    deps.totalCount += 1;
+    extractDependenciesMock.mockResolvedValueOnce(deps);
+
+    await runDepsCommand("https://github.com/test/repo", {});
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toMatch(/Peer dependencies\n\s+react\s+\^19\.0\.0/);
   });
 
   it("emits JSON with counts and full lists with --json", async () => {
