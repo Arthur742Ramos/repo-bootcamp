@@ -83,7 +83,7 @@ function printReport(deps: DependencyAnalysis, repoName: string): void {
 
   printDepTable("Runtime dependencies", deps.runtime, 40);
   printDepTable("Development dependencies", deps.dev, 20);
-  if (deps.packageManagers) printDepTable("Peer dependencies", deps.peer, 20);
+  printDepTable("Peer dependencies", deps.peer, 20);
 }
 
 /**
