@@ -103,6 +103,16 @@ describe("runImpactCommand", () => {
     expect(mockCleanup).toHaveBeenCalled();
   });
 
+  it.each(["", "/", "./"])("rejects an explicit empty file target %j", async (file) => {
+    await expect(
+      runImpactCommand("https://github.com/test/repo", file, { json: true })
+    ).rejects.toThrow("process.exit");
+    expect(errorSpy).toHaveBeenCalledWith("Pass a repository-relative path to a source file.");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(resolveRepoMock).not.toHaveBeenCalled();
+  });
+
   it("prints full detail for a specific file", async () => {
     await runImpactCommand("https://github.com/test/repo", "src/cli.ts", {});
     expect(analyzeChangeImpactMock).toHaveBeenCalledTimes(1);
