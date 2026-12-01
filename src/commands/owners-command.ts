@@ -143,6 +143,7 @@ async function topCommitters(
 
 function printReport(
   repoName: string,
+  codeownersPath: string | null,
   rules: OwnerRule[],
   defaultOwners: string[],
   areas: Array<{ dir: string; owners: string[] }>,
@@ -173,6 +174,8 @@ function printReport(
     console.log(chalk.bold("Maintainers") + chalk.dim(`  (${allOwners.length})`));
     console.log("  " + (allOwners.length ? allOwners.join(", ") : chalk.dim("none")));
     console.log();
+  } else if (codeownersPath !== null) {
+    console.log(chalk.yellow(`${codeownersPath} contains no usable ownership rules.`));
   } else {
     console.log(chalk.yellow("No CODEOWNERS file found."));
     console.log(
@@ -263,6 +266,7 @@ export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptio
       }
       printReport(
         repoSource.repoInfo.fullName,
+        codeownersPath,
         rules,
         defaultOwners,
         areas,
