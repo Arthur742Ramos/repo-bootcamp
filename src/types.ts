@@ -82,6 +82,10 @@ export interface LlmSession {
 export interface LlmClient {
   createSession(config: LlmSessionConfig): Promise<LlmSession>;
   stop(): Promise<unknown>;
+  /** Optional: connect before listing models (the Copilot SDK client does this). */
+  start?(): Promise<unknown>;
+  /** Optional: the account's available models, used to pick the best Claude model. */
+  listModels?(): Promise<readonly { id: string; policy?: { state?: string } }[]>;
 }
 
 /** Optional dependency injection hooks for analyzeRepo. */

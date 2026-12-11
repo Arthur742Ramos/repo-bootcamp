@@ -817,13 +817,76 @@ function parseAndValidateRepoFacts(
 }
 
 /**
- * Models to try in order of preference
+ * Fallback models to try, in order, when the Copilot account's own model list
+ * cannot be read. Copilot model identifiers use dotted versions (for example
+ * `claude-sonnet-4.5`), as the Copilot SDK documents.
  */
-export const PREFERRED_MODELS = [
-  "claude-opus-4-5",
-  "claude-sonnet-4-5",
-  "claude-sonnet-4-20250514",
-];
+export const PREFERRED_MODELS = ["claude-sonnet-4.6", "claude-sonnet-4.5"];
+
+/** Minimal model metadata read from the Copilot SDK's `listModels()`. */
+export interface AvailableModelInfo {
+  id: string;
+  policy?: { state?: string };
+}
+
+const CLAUDE_FAMILY_RANK: Record<string, number> = { opus: 0, sonnet: 1, haiku: 2 };
+const PLAIN_CLAUDE_MODEL_ID = /^claude-(opus|sonnet|haiku)-(\d+(?:\.\d+)*)$/;
+
+/**
+ * Rank the Claude models an account offers: Opus before Sonnet before Haiku,
+ * newest version first. Variants with a suffix (such as `-fast`) and models
+ * whose policy is disabled are skipped.
+ */
+export function rankAvailableClaudeModels(models: readonly AvailableModelInfo[]): string[] {
+  const ranked: { id: string; family: number; version: number[] }[] = [];
+  for (const model of models) {
+    if (!model || typeof model.id !== "string") continue;
+    if (model.policy?.state === "disabled") continue;
+    const match = PLAIN_CLAUDE_MODEL_ID.exec(model.id);
+    if (!match) continue;
+    ranked.push({
+      id: model.id,
+      family: CLAUDE_FAMILY_RANK[match[1]],
+      version: match[2].split(".").map(Number),
+    });
+  }
+  ranked.sort((a, b) => {
+    if (a.family !== b.family) return a.family - b.family;
+    const length = Math.max(a.version.length, b.version.length);
+    for (let i = 0; i < length; i++) {
+      const difference = (b.version[i] ?? 0) - (a.version[i] ?? 0);
+      if (difference !== 0) return difference;
+    }
+    return 0;
+  });
+  return [...new Set(ranked.map((entry) => entry.id))];
+}
+
+interface ModelListingClient {
+  start?: () => Promise<unknown>;
+  listModels?: () => Promise<readonly AvailableModelInfo[]>;
+}
+
+/**
+ * Models to try, best first: the account's available Claude models when the
+ * client can list them, then the static fallbacks.
+ */
+export async function resolvePreferredModels(
+  client: ModelListingClient,
+  verbose: boolean = false
+): Promise<string[]> {
+  if (typeof client.listModels !== "function") return [...PREFERRED_MODELS];
+  try {
+    if (typeof client.start === "function") await client.start();
+    const available = rankAvailableClaudeModels(await client.listModels());
+    return [...new Set([...available, ...PREFERRED_MODELS])];
+  } catch (error: unknown) {
+    if (verbose) {
+      console.log(chalk.gray(`Could not list Copilot models: ${getErrorMessage(error)}`));
+    }
+    return [...PREFERRED_MODELS];
+  }
+}
 
 export async function createDefaultLlmClient(): Promise<LlmClient> {
   const { CopilotClient } = await import("@github/copilot-sdk");
@@ -904,13 +967,16 @@ async function resolveLlmClient(dependencies?: AnalyzeRepoDependencies): Promise
  * Try to create a session with the preferred model, falling back to alternatives
  */
 export async function createSessionWithFallback<TConfig extends Record<string, unknown>, TSession>(
-  client: { createSession(config: TConfig): Promise<TSession> },
+  client: { createSession(config: TConfig): Promise<TSession> } & ModelListingClient,
   config: TConfig,
   verbose: boolean = false,
   overrideModel?: string
 ): Promise<{ session: TSession; model: string }> {
   // If a specific model is requested, try it first
-  const modelsToTry = overrideModel ? [overrideModel, ...PREFERRED_MODELS] : PREFERRED_MODELS;
+  const preferredModels = await resolvePreferredModels(client, verbose);
+  const modelsToTry = overrideModel
+    ? [...new Set([overrideModel, ...preferredModels])]
+    : preferredModels;
 
   for (const model of modelsToTry) {
     try {
@@ -934,7 +1000,7 @@ export async function createSessionWithFallback<TConfig extends Record<string, u
   }
 
   // If all models failed, throw error
-  throw new Error(`No available models. Tried: ${PREFERRED_MODELS.join(", ")}`);
+  throw new Error(`No available models. Tried: ${modelsToTry.join(", ")}`);
 }
 
 /**
