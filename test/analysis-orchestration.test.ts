@@ -386,6 +386,11 @@ describe("orchestrateAnalysis", () => {
         { name: "documented", command: "go test -race ./...", source: "README.md" },
       ];
       vi.mocked(readCache).mockResolvedValue(explicit);
+      // Give the fixture paths named by the facts a home, so path checking keeps them.
+      await mkdir(join(dir, "src"), { recursive: true });
+      await writeFile(join(dir, "src/index.ts"), "export {};\n");
+      await writeFile(join(dir, "package.json"), "{}\n");
+      await writeFile(join(dir, "README.md"), "# Fixture\n");
       const result = await orchestrateAnalysis({
         repoPath: dir,
         repoInfo: mockRepoInfo,

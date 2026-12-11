@@ -17,6 +17,7 @@ import { markdownToHtml } from "./formatter.js";
 import { buildBlobUrl, buildRelativeSourceUrl, sourcePathCode } from "./source-links.js";
 import { findGuidanceCommand } from "./command-guidance.js";
 import { evidenceUrl, verifyCitation } from "./evidence.js";
+import { describeFactPathCheck } from "./fact-paths.js";
 import {
   isMultilineCode,
   markdownCodeBlock,
@@ -285,6 +286,12 @@ function tonePrefix(styleConfig: StyleConfig): string {
   return `${prefix}${styleConfig.introText}\n\n> ${toneLine[styleConfig.tone]}`;
 }
 
+/** Explain a confidence lowered because analysis named missing paths. */
+function pathCheckNote(facts: RepoFacts): string {
+  const description = describeFactPathCheck(facts.pathCheck);
+  return description ? `\n\n*Confidence lowered: ${description}*` : "";
+}
+
 /**
  * Format confidence as a badge
  */
@@ -396,7 +403,7 @@ export function generateBootcamp(
 
   return `# ${facts.repoName} Bootcamp
 
-${confidenceBadge(facts.confidence)}
+${confidenceBadge(facts.confidence)}${pathCheckNote(facts)}
 
 > ${facts.purpose}
 
@@ -596,7 +603,8 @@ export function generateArchitecture(
   const profile = getAudienceProfile(options?.audience);
   const components = facts.architecture.components
     .map(
-      (c) => `### ${c.name}\n\n**Directory:** ${sourcePathCode(c.directory)}\n\n${c.description}`
+      (c) =>
+        `### ${c.name}\n\n${c.directory ? `**Directory:** ${sourcePathCode(c.directory)}\n\n` : ""}${c.description}`
     )
     .join("\n\n");
 
@@ -659,7 +667,11 @@ ${examples}
         ) > 0
     )
     .slice(0, MAX_AUDIENCE_TASKS)
-    .map((component) => `- **${component.name}** (${sourcePathCode(component.directory)})`)
+    .map((component) =>
+      component.directory
+        ? `- **${component.name}** (${sourcePathCode(component.directory)})`
+        : `- **${component.name}**`
+    )
     .join("\n");
   const audienceFiles = getAudienceFiles(facts, options?.audience)
     .slice(0, MAX_AUDIENCE_TASKS)
