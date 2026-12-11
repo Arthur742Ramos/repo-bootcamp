@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runbookFacts } from "./runbook-facts.js";
+import type { RepoFacts } from "../../src/types.js";
 
 const root = process.cwd();
 export const remote = "https://github.com/owned/source-path-resilience";
@@ -154,7 +155,25 @@ export async function fixture(includeMalformed = true) {
     preload,
     "import os from 'node:os';import {syncBuiltinESMExports} from 'node:module';os.homedir=()=>process.env.OWNED_PATH_HOME;syncBuiltinESMExports();"
   );
-  return { base, repo, selected, sha, response, preload, facts };
+  return { base, repo, selected, sha, response, preload, facts, checkedFacts: checked(facts) };
+}
+/**
+ * The model facts as the analysis keeps them: repo-bootcamp leaves out paths that do
+ * not exist in the selected package, so malformed and escaping paths never reach a
+ * document.
+ */
+function checked(facts: RepoFacts): RepoFacts {
+  const keep = (paths: string[]) => paths.filter((path) => !rejectedPaths.includes(path));
+  const result = structuredClone(facts);
+  result.sources = keep(result.sources);
+  result.structure.sources = keep(result.structure.sources);
+  result.structure.entrypoints = result.structure.entrypoints.filter(
+    (entry) => !rejectedPaths.includes(entry.path)
+  );
+  for (const dir of result.structure.keyDirs) dir.keyFiles = keep(dir.keyFiles);
+  result.architecture.sources = keep(result.architecture.sources);
+  for (const task of result.firstTasks) task.files = keep(task.files);
+  return result;
 }
 export async function generate(
   owned: Awaited<ReturnType<typeof fixture>>,
