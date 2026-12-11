@@ -20,7 +20,7 @@ async function exports() {
       const { result, output } = await generate(owned, format);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       const facts = JSON.parse(await readFile(join(output, "repo_facts.json"), "utf8"));
-      expect(facts.structure.entrypoints).toEqual(owned.facts.structure.entrypoints);
+      expect(facts.structure.entrypoints).toEqual(owned.checkedFacts.structure.entrypoints);
       expect(facts.architecture.codeExamples).toEqual(owned.facts.architecture.codeExamples);
       for (const name of ["CODEMAP", "ARCHITECTURE", "FIRST_TASKS", "ONBOARDING", "RUNBOOK"])
         docs.set(`${format}/${name}`, await readFile(join(output, name + ".html"), "utf8"));
@@ -81,11 +81,11 @@ test("hosted actual source-path exports preserve exact labels, literal controls 
             await link.evaluate((element) => new URL((element as HTMLAnchorElement).href).hash)
           ).toBe("");
         }
+        // Malformed and escaping model paths are left out of the facts, so they
+        // appear neither as links nor as literal labels.
         for (const path of rejectedPaths) {
           const text = path.includes("outside") ? path : JSON.stringify(path);
-          const literals = page.locator("code").filter({ hasText: text });
-          expect(await literals.count()).toBeGreaterThan(0);
-          expect(await literals.first().textContent()).toBe(text);
+          await expect(page.locator("code").filter({ hasText: text })).toHaveCount(0);
           await expect(page.getByRole("link", { name: text, exact: true })).toHaveCount(0);
         }
         const sourceAnchors = await page
@@ -104,11 +104,10 @@ test("hosted actual source-path exports preserve exact labels, literal controls 
             "Description",
           ]);
           const rows = entryTable.locator("tr").filter({ has: page.locator("td") });
-          await expect(rows).toHaveCount(validFiles.length + rejectedPaths.length);
-          for (const [index, path] of [...validFiles, ...rejectedPaths].entries()) {
-            const label = rejectedPaths.slice(0, 2).includes(path) ? JSON.stringify(path) : path;
+          await expect(rows).toHaveCount(validFiles.length);
+          for (const [index, path] of validFiles.entries()) {
             expect(await rows.nth(index).locator("td").allTextContents()).toEqual([
-              label,
+              path,
               "library",
               `Owned entrypoint ${index}`,
             ]);
