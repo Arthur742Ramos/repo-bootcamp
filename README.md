@@ -277,7 +277,7 @@ The Copilot SDK transforms what would be a simple template-filler into an intell
 - **Tech Radar** - Identify modern, stable, legacy, and risky technologies
 - **Change Impact Analysis** - Understand how file changes affect the codebase
 - **Codebase Metrics & Hotspots** - Deterministic `METRICS.md` with language breakdown, largest-file hotspots, test-to-source ratio, and an Approachability score (0-100 + grade)
-- **Repo Health Check** - Deterministic `HEALTH.md` scoring onboarding-readiness across documentation, community, quality, and automation signals (0-100 + grade) with prioritized, actionable recommendations
+- **Repo Health Check** - Deterministic `HEALTH.md` scoring onboarding-readiness across documentation, community, quality, and automation signals (0-100 + grade) with prioritized, actionable recommendations. Lint and format settings kept in `package.json` or `pyproject.toml` count, and Go modules get credit for gofmt
 - **Environment Doctor** - Diagnose Node, git, GitHub CLI/auth, mermaid-cli, and cache health with `bootcamp doctor` (`--json` for CI)
 - **Combined Scan Dashboard** - `bootcamp scan` reports health, metrics, security, and onboarding risk from a single clone, with an absolute `--check` CI gate and optional baseline regression comparison
 - **Module Coupling Map** - `bootcamp coupling` ranks modules by import coupling to reveal the load-bearing core, orchestrator hubs, and possibly-orphaned dead code
@@ -814,6 +814,11 @@ bootcamp security ./my-repo --json
 # CI gate: fail on a partial scan or a score below the minimum (default 70)
 bootcamp security ./my-repo --check --min-score 80
 ```
+
+Header, rate-limiting and request-validation advice only appears for projects that
+serve HTTP: a server framework among runtime dependencies, or first-party code that
+starts a server. A server framework used only in tests does not count, and JSON
+reports this as `servesHttp`.
 
 When the scan exceeds `--max-files`, the score is provisional and JSON sets
 `scanTruncated` to `true`. Increase the file cap before relying on the report.

@@ -7,6 +7,8 @@ import { readFile } from "fs/promises";
 import { readContainedFile } from "./fs-safe.js";
 import { join, basename } from "path";
 import type { FileInfo } from "./types.js";
+import { isTestFile } from "./utils.js";
+import frameworkMaps from "./data/framework-maps.json" with { type: "json" };
 
 /**
  * Security finding severity levels
@@ -73,6 +75,13 @@ export interface SecurityAnalysis {
    * result is a coverage gap rather than evidence of a secure codebase.
    */
   sourceFilesScanned?: number;
+  /**
+   * Whether the project serves HTTP itself. `true` when a server framework is a
+   * runtime dependency or first-party code starts a server; `false` when manifests
+   * were read and showed neither; absent when there was nothing to tell from.
+   * Header, rate-limiting and validation advice only applies when this is not `false`.
+   */
+  servesHttp?: boolean;
 }
 
 import securityPackagesJson from "./data/security-packages.json" with { type: "json" };
@@ -112,6 +121,60 @@ const AUTH_PATTERNS: Array<{
   pattern: new RegExp(p.pattern, (p as { flags?: string }).flags),
 }));
 
+const SERVER_FRAMEWORK_NAMES = new Set(frameworkMaps.serverFrameworks);
+
+/** Dependency names (as written in manifests) of frameworks that serve HTTP. */
+const SERVER_DEPENDENCY_NAMES: string[] = Object.entries(frameworkMaps.dependencyFrameworks)
+  .filter(([, framework]) => SERVER_FRAMEWORK_NAMES.has(framework))
+  .map(([dep]) => dep);
+
+/** Non-npm manifests whose dependency lists can show a server framework. */
+const SERVER_MANIFESTS = [
+  "requirements.txt",
+  "pyproject.toml",
+  "Pipfile",
+  "setup.py",
+  "go.mod",
+  "Cargo.toml",
+  "Gemfile",
+];
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Matches a server framework's dependency name as a whole token in manifest text. */
+const SERVER_DEPENDENCY_IN_MANIFEST = new RegExp(
+  `(^|[\\s"'\\[,(])(${SERVER_DEPENDENCY_NAMES.map(escapeRegExp).join("|")})(?=$|[\\s"'=<>~!\\[\\];,)@])`,
+  "im"
+);
+
+/** First-party source that starts an HTTP server or builds a web app. */
+const SERVER_SOURCE_PATTERNS: RegExp[] = [
+  /\b(?:http|https|http2)\.createServer\s*\(/,
+  /\bexpress\s*\(\s*\)/,
+  /\bfastify\s*\(/,
+  /\bnew\s+(?:Hono|Koa)\s*\(/,
+  /\bNestFactory\.create\b/,
+  /\b(?:Bun|Deno)\.serve\s*\(/,
+  /\bFlask\s*\(\s*__name__/,
+  /\bFastAPI\s*\(/,
+  /\bhttp\.ListenAndServe(?:TLS)?\s*\(/,
+  /\bgin\.(?:Default|New)\s*\(\s*\)/,
+  /\becho\.New\s*\(\s*\)/,
+  /\bfiber\.New\s*\(/,
+  /\bHttpServer::new\b/,
+  /\baxum::(?:serve|Server)\b/,
+];
+
+/** Test, fixture and example code does not show what the project itself serves. */
+function isNonProductionPath(path: string): boolean {
+  return (
+    isTestFile(path) ||
+    /(?:^|\/)(?:tests?|__tests__|__mocks__|fixtures?|examples?|mocks?|benchmarks?)\//i.test(path)
+  );
+}
+
 /**
  * Analyze a repository for security patterns and concerns
  */
@@ -140,6 +203,19 @@ export async function analyzeSecurityPatterns(
     hasInputValidation: false,
     hasSqlInjectionPrevention: false,
   };
+
+  // Evidence for whether the project serves HTTP, which decides whether header,
+  // rate-limiting and validation advice applies. Dev dependencies do not count: an
+  // HTTP client library often starts Express only in its tests.
+  let manifestRead = false;
+  let serverEvidence = false;
+  if (packageJson) {
+    manifestRead = true;
+    const runtimeDeps = Object.keys((packageJson.dependencies as Record<string, string>) || {});
+    serverEvidence = runtimeDeps.some((name) =>
+      SERVER_DEPENDENCY_NAMES.includes(name.toLowerCase())
+    );
+  }
 
   // Check dependencies for security packages
   if (packageJson) {
@@ -186,6 +262,24 @@ export async function analyzeSecurityPatterns(
   analysis.secretsHandling.configFiles = fileNames.filter(
     (f) => /config\.(json|yaml|yml)$/i.test(f) && !f.includes("tsconfig")
   );
+
+  for (const manifest of SERVER_MANIFESTS) {
+    if (serverEvidence) break;
+    if (!fileNames.includes(manifest)) continue;
+    try {
+      const content = await readContainedFile(repoPath, manifest);
+      manifestRead = true;
+      if (SERVER_DEPENDENCY_IN_MANIFEST.test(content)) serverEvidence = true;
+    } catch {
+      // Unreadable manifest: no evidence either way.
+    }
+  }
+  if (
+    !serverEvidence &&
+    fileNames.some((f) => /(?:^|\/)(?:manage|wsgi|asgi)\.py$/.test(f) && !isNonProductionPath(f))
+  ) {
+    serverEvidence = true;
+  }
 
   // Check .gitignore for secrets patterns
   try {
@@ -287,11 +381,21 @@ export async function analyzeSecurityPatterns(
       if (/Content-Security-Policy|contentSecurityPolicy/i.test(content)) {
         analysis.headers.hasCSP = true;
       }
+
+      if (
+        !serverEvidence &&
+        !isNonProductionPath(file.path) &&
+        SERVER_SOURCE_PATTERNS.some((pattern) => pattern.test(content))
+      ) {
+        serverEvidence = true;
+      }
     }
   }
 
   analysis.authPatterns = Array.from(authPatternMap.values());
   analysis.sourceFilesScanned = sourceFilesScanned;
+  if (serverEvidence) analysis.servesHttp = true;
+  else if (manifestRead) analysis.servesHttp = false;
 
   // Calculate security score
   analysis.score = calculateSecurityScore(analysis);
@@ -433,17 +537,26 @@ export function generateSecurityDocs(analysis: SecurityAnalysis, projectName: st
   lines.push("## Security Measures");
   lines.push("");
 
+  // Header, rate-limiting and validation advice is for code that serves requests. For
+  // a library or CLI with no HTTP server, missing middleware is not a gap.
+  const noHttpServer = analysis.servesHttp === false;
   const measures: string[] = [];
   if (analysis.headers.hasHelmet) measures.push("✅ Security headers (Helmet)");
-  else measures.push("⚠️ No security headers middleware detected");
+  else if (!noHttpServer) measures.push("⚠️ No security headers middleware detected");
 
   if (analysis.headers.hasCors) measures.push("✅ CORS configured");
   if (analysis.headers.hasCSP) measures.push("✅ Content Security Policy");
   if (analysis.hasRateLimiting) measures.push("✅ Rate limiting");
-  else measures.push("⚠️ No rate limiting detected");
+  else if (!noHttpServer) measures.push("⚠️ No rate limiting detected");
 
   if (analysis.hasInputValidation) measures.push("✅ Input validation");
-  else measures.push("⚠️ No validation library detected");
+  else if (!noHttpServer) measures.push("⚠️ No validation library detected");
+
+  if (noHttpServer) {
+    measures.push(
+      "ℹ️ No HTTP server detected, so security headers, rate limiting and request validation do not apply"
+    );
+  }
 
   if (analysis.hasSqlInjectionPrevention) measures.push("✅ SQL injection prevention (ORM)");
   if (analysis.secretsHandling.gitignoreSecrets) measures.push("✅ Secrets excluded from git");
@@ -574,16 +687,22 @@ export function generateSecurityDocs(analysis: SecurityAnalysis, projectName: st
   lines.push("");
 
   const recs: string[] = [];
-  if (!analysis.headers.hasHelmet) {
-    recs.push("- Add `helmet` middleware for security headers");
+  if (!noHttpServer) {
+    if (!analysis.headers.hasHelmet) {
+      recs.push("- Add `helmet` middleware for security headers");
+    }
+    if (!analysis.hasRateLimiting) {
+      recs.push("- Implement rate limiting for API endpoints");
+    }
+    if (!analysis.hasInputValidation) {
+      recs.push("- Add input validation using `zod`, `joi`, or similar");
+    }
   }
-  if (!analysis.hasRateLimiting) {
-    recs.push("- Implement rate limiting for API endpoints");
-  }
-  if (!analysis.hasInputValidation) {
-    recs.push("- Add input validation using `zod`, `joi`, or similar");
-  }
-  if (!analysis.secretsHandling.hasEnvExample) {
+  // A library with no server and no env files has no environment to document.
+  if (
+    !analysis.secretsHandling.hasEnvExample &&
+    (!noHttpServer || analysis.secretsHandling.envFiles.length > 0)
+  ) {
     recs.push("- Create `.env.example` to document required environment variables");
   }
   if (criticalFindings.length > 0) {

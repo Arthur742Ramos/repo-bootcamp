@@ -8,7 +8,7 @@ import {
   type AnalysisPhase,
   type CacheGenerationOptions,
 } from "./cache.js";
-import { mergeFrameworksFromDeps } from "./ingest.js";
+import { frameworkDependencyNames, mergeFrameworksFromDeps } from "./ingest.js";
 import { extractDependencies, type DependencyAnalysis } from "./deps.js";
 import { analyzeSecurityPatterns, type SecurityAnalysis } from "./security.js";
 import { generateTechRadar } from "./radar.js";
@@ -89,8 +89,11 @@ export async function runParallelAnalysis(
     return await extractDependencies(repoPath);
   }).then((deps) => {
     if (deps) {
-      const allDepNames = [...deps.runtime.map((d) => d.name), ...deps.dev.map((d) => d.name)];
-      mergeFrameworksFromDeps(scanResult.stack, allDepNames);
+      const depNames = frameworkDependencyNames(
+        deps.runtime.map((d) => d.name),
+        deps.dev.map((d) => d.name)
+      );
+      mergeFrameworksFromDeps(scanResult.stack, depNames);
     }
     return deps;
   });
