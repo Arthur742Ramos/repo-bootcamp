@@ -420,7 +420,7 @@ program
   .option("-o, --output <dir>", "Output directory")
   .option("--format <format>", "Output format: markdown, html, pdf", "markdown")
   .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount, 200)
-  .option("--model <model>", "Override model selection (e.g., claude-opus-4-5)")
+  .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
   .option("--no-clone", "Use a local directory path instead of cloning")
   .option("--keep-temp", "Keep temporary clone directory")
   .option("--json-only", "Only generate repo_facts.json, skip markdown docs")
@@ -554,7 +554,7 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze")
   .option("--no-clone", "Use a local directory path instead of cloning")
-  .option("--model <model>", "Override model selection (e.g., claude-opus-4-5)")
+  .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
   .option(
     "-q, --question <text>",
     "Ask a single question non-interactively and print the answer to stdout"

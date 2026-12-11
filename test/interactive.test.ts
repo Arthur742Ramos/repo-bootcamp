@@ -104,7 +104,7 @@ describe("InteractiveSession", () => {
     expect(mockCreateSession).toHaveBeenCalledWith(
       expect.objectContaining({
         streaming: true,
-        model: "claude-opus-4-5",
+        model: "claude-sonnet-4.6",
         systemMessage: {
           content: expect.stringContaining("expert assistant"),
         },
