@@ -427,6 +427,15 @@ generated Next Steps links include only documents in the assembled kit, includin
 output exclusions and formatter removals. Explicit repository or formatter text
 is preserved; a formatter that replaces the navigation owns its links.
 
+Every repository path the analysis names (key directories and files, entry
+points, test and docs directories, CI workflow files, component directories,
+code-example files, starter-task files and cited sources) is looked up in the
+checkout with exact letter case. Paths that are not there are left out of the
+generated documents, the confidence badge is lowered (to Medium, or to Low when
+a quarter or more of the named paths are missing) with a one-line note under
+it, and `ANALYSIS_MANIFEST.json` lists each removed path with the field it came
+from under `analysis.pathCheck`, next to the model's own `reportedConfidence`.
+
 Suggested commands and starter tasks may include a source excerpt. The guides and
 manifest distinguish excerpts matched in the selected, loaded scan from
 unverified guidance. A text match locates the excerpt; it does not prove that a

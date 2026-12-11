@@ -228,6 +228,7 @@ export async function requirementFixture(
   facts.repoName = "local/repo";
   facts.sources = ["requirements.txt", "README.md"];
   facts.structure.keyDirs[0].keyFiles = ["src/index.py"];
+  facts.structure.sources = ["src/index.py"];
   facts.structure.entrypoints = [
     { path: "src/index.py", type: "library", description: "Owned root source" },
   ];
