@@ -30,6 +30,10 @@ export interface AnalysisManifest {
     model: string;
     toolCalls: number;
     confidence: string;
+    /** The model's own confidence, when path checking lowered it. */
+    reportedConfidence?: string;
+    /** Repository paths named during analysis that the checkout lacks. */
+    pathCheck?: { checked: number; missing: Array<{ path: string; field: string }> };
     evidenceSources: string[];
     evidence: Array<{
       path: string;
@@ -102,6 +106,18 @@ export function createAnalysisManifest(params: {
       model: params.model,
       toolCalls: params.toolCalls,
       confidence: facts.confidence ?? "unknown",
+      ...(facts.pathCheck?.reportedConfidence &&
+      facts.pathCheck.reportedConfidence !== facts.confidence
+        ? { reportedConfidence: facts.pathCheck.reportedConfidence }
+        : {}),
+      ...(facts.pathCheck
+        ? {
+            pathCheck: {
+              checked: facts.pathCheck.checked,
+              missing: facts.pathCheck.missing.map((entry) => ({ ...entry })),
+            },
+          }
+        : {}),
       evidenceSources,
       evidence: evidenceSources.map((path) => {
         const content = scanResult.keySourceFiles.get(path);

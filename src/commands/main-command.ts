@@ -20,6 +20,7 @@ import {
 import { updateSourcePathPrefix } from "../services/scan-scope.js";
 import { resolveRunConfiguration } from "../services/config-resolution.js";
 import { orchestrateAnalysis, prepareOutputDocuments } from "../services/analysis-orchestration.js";
+import { checkFactPaths } from "../fact-paths.js";
 import { writeGeneratedOutputs } from "../services/output-writer.js";
 import { emittedFileName } from "../services/output-inventory.js";
 import type { BootcampOptions, RepoFacts, RepoInfo, ScanResult } from "../types.js";
@@ -661,9 +662,14 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
           },
           styleConfig
         );
+        const checkedFacts = await checkFactPaths(
+          result.facts,
+          analysisRepoPath,
+          newScan.files.map((file) => file.path)
+        );
         const styledFacts = {
-          ...result.facts,
-          firstTasks: result.facts.firstTasks.slice(0, styleConfig.firstTasksCount),
+          ...checkedFacts,
+          firstTasks: checkedFacts.firstTasks.slice(0, styleConfig.firstTasksCount),
         };
         wp.succeed("Analysis complete");
 

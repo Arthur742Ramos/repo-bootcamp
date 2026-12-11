@@ -68,6 +68,10 @@ import {
   analyzeRepo,
   readCustomPrompt,
   formatCustomPromptSection,
+  PREFERRED_MODELS,
+  rankAvailableClaudeModels,
+  resolvePreferredModels,
+  createSessionWithFallback,
   type AnalysisStats,
 } from "../src/agent.js";
 import * as fs from "fs";
@@ -264,6 +268,66 @@ beforeEach(() => {
   vi.spyOn(process.stdout, "write").mockImplementation(() => true);
 });
 
+// ─── Model discovery ────────────────────────────────────────────────────────
+
+describe("model discovery", () => {
+  it("uses Copilot's dotted model identifiers for the static fallback", () => {
+    expect(PREFERRED_MODELS.length).toBeGreaterThan(0);
+    for (const model of PREFERRED_MODELS) {
+      expect(model).toMatch(/^claude-(opus|sonnet|haiku)-\d+(\.\d+)*$/);
+    }
+  });
+
+  it("ranks available Claude models by family, then newest version", () => {
+    expect(
+      rankAvailableClaudeModels([
+        { id: "gpt-5" },
+        { id: "claude-sonnet-4.5" },
+        { id: "claude-haiku-4.5" },
+        { id: "claude-opus-4.7" },
+        { id: "claude-sonnet-5" },
+        { id: "claude-opus-4.10" },
+        { id: "claude-opus-4.8-fast" },
+        { id: "claude-opus-5", policy: { state: "disabled" } },
+      ])
+    ).toEqual([
+      "claude-opus-4.10",
+      "claude-opus-4.7",
+      "claude-sonnet-5",
+      "claude-sonnet-4.5",
+      "claude-haiku-4.5",
+    ]);
+  });
+
+  it("puts the account's models ahead of the static fallback", async () => {
+    const start = vi.fn().mockResolvedValue(undefined);
+    const listModels = vi
+      .fn()
+      .mockResolvedValue([{ id: "claude-sonnet-4.6" }, { id: "claude-opus-4.7" }]);
+    const models = await resolvePreferredModels({ start, listModels });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(models.slice(0, 2)).toEqual(["claude-opus-4.7", "claude-sonnet-4.6"]);
+    expect(new Set(models).size).toBe(models.length);
+    for (const model of PREFERRED_MODELS) expect(models).toContain(model);
+  });
+
+  it("falls back to the static list when models cannot be listed", async () => {
+    expect(
+      await resolvePreferredModels({ listModels: vi.fn().mockRejectedValue(new Error("offline")) })
+    ).toEqual(PREFERRED_MODELS);
+    expect(await resolvePreferredModels({})).toEqual(PREFERRED_MODELS);
+  });
+
+  it("names every model it tried when none is available", async () => {
+    const client = {
+      createSession: vi.fn().mockRejectedValue(new Error("model not available")),
+    };
+    await expect(createSessionWithFallback(client, {}, false, "my-model")).rejects.toThrow(
+      `No available models. Tried: my-model, ${PREFERRED_MODELS.join(", ")}`
+    );
+  });
+});
+
 // ─── Model fallback ─────────────────────────────────────────────────────────
 
 describe("model fallback", () => {
@@ -274,7 +338,7 @@ describe("model fallback", () => {
 
     // Should have attempted createSession with the first preferred model
     const firstCall = sharedMockClient.createSession.mock.calls[0][0];
-    expect(firstCall.model).toBe("claude-opus-4-5");
+    expect(firstCall.model).toBe(PREFERRED_MODELS[0]);
   });
 
   it("falls back when the first model is not available", async () => {
@@ -316,7 +380,7 @@ describe("model fallback", () => {
     );
 
     expect(sharedMockClient.createSession).toHaveBeenCalledTimes(2);
-    expect(result.stats.model).toBe("claude-sonnet-4-5");
+    expect(result.stats.model).toBe(PREFERRED_MODELS[1]);
   });
 
   it("tries all models before throwing", async () => {
@@ -388,8 +452,8 @@ describe("model fallback", () => {
 
     expect(sharedMockClient.createSession).toHaveBeenCalledTimes(2);
     expect(sharedMockClient.createSession.mock.calls[0][0].model).toBe("gpt-4o");
-    expect(sharedMockClient.createSession.mock.calls[1][0].model).toBe("claude-opus-4-5");
-    expect(stats.model).toBe("claude-opus-4-5");
+    expect(sharedMockClient.createSession.mock.calls[1][0].model).toBe(PREFERRED_MODELS[0]);
+    expect(stats.model).toBe(PREFERRED_MODELS[0]);
   });
 });
 
@@ -450,7 +514,7 @@ describe("standard mode (with tools)", () => {
 
     expect(facts.repoName).toBe("test-owner/test-repo");
     expect(facts.purpose).toBe("A test repository");
-    expect(stats.model).toBe("claude-opus-4-5");
+    expect(stats.model).toBe(PREFERRED_MODELS[0]);
     expect(stats.totalEvents).toBeGreaterThan(0);
     expect(stats.endTime).toBeDefined();
   });
@@ -1050,7 +1114,7 @@ describe("stats tracking", () => {
       makeMockScanResult(),
       makeMockOptions()
     );
-    expect(stats.model).toBe("claude-opus-4-5");
+    expect(stats.model).toBe(PREFERRED_MODELS[0]);
   });
 
   it("records response length", async () => {
