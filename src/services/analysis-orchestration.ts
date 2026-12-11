@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "crypto";
 import { analyzeRepo, resolveAnalysisInputs, type AnalysisStats } from "../agent.js";
+import { checkFactPaths } from "../fact-paths.js";
 import { runParallelAnalysis } from "../analysis.js";
 import { readCache, writeCache, type CacheGenerationOptions } from "../cache.js";
 import { analyzeDiff, generateDiffDocs } from "../diff.js";
@@ -93,6 +94,23 @@ function fingerprintScan(scanResult: ScanResult): string {
   return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
 }
 
+/**
+ * Remove repository paths the model named that the checkout does not contain,
+ * lowering confidence when any were invented. Runs on fresh and cached facts so
+ * the cache keeps the model's own answer.
+ */
+export async function withCheckedPaths(
+  facts: RepoFacts,
+  repoPath: string,
+  scanResult: ScanResult
+): Promise<RepoFacts> {
+  return checkFactPaths(
+    facts,
+    repoPath,
+    scanResult.files.map((file) => file.path)
+  );
+}
+
 function withDetectedCommands(facts: RepoFacts, scanResult: ScanResult): RepoFacts {
   if (!scanResult.commands?.length || !facts.quickstart || facts.quickstart.commands.length)
     return facts;
@@ -152,7 +170,10 @@ export async function orchestrateAnalysis({
         endTime: Date.now(),
       };
       return {
-        facts: withDetectedCommands(cachedFacts, scanResult),
+        facts: withDetectedCommands(
+          await withCheckedPaths(cachedFacts, repoPath, scanResult),
+          scanResult
+        ),
         analysisStats: cachedStats,
         durationMs: Date.now() - analysisStart,
         toolCalls: 0,
@@ -194,7 +215,10 @@ export async function orchestrateAnalysis({
   }
 
   return {
-    facts: withDetectedCommands(result.facts, scanResult),
+    facts: withDetectedCommands(
+      await withCheckedPaths(result.facts, repoPath, scanResult),
+      scanResult
+    ),
     analysisStats: result.stats,
     durationMs,
     toolCalls: result.stats.toolCalls.length,

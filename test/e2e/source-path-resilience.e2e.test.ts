@@ -38,7 +38,7 @@ function htmlCode(doc: string) {
   return [...doc.matchAll(/<code\b[^>]*>([\s\S]*?)<\/code>/g)].map((match) => htmlText(match[1]));
 }
 describe("actual source-path resilience and literal display exports", () => {
-  it("preserves real source names and malformed model facts without URI errors or fabricated links in every format", async () => {
+  it("preserves real source names, leaves out malformed model paths, and fabricates no links in every format", async () => {
     const owned = await fixture();
     try {
       for (const file of validFiles)
@@ -50,14 +50,18 @@ describe("actual source-path resilience and literal display exports", () => {
         expect(result.status, result.stdout + result.stderr).toBe(0);
         expect(result.stdout + result.stderr).not.toContain("URI malformed");
         const facts = JSON.parse(await readFile(join(output, "repo_facts.json"), "utf8"));
-        expect(facts.structure).toEqual(owned.facts.structure);
+        expect(facts.structure).toEqual(owned.checkedFacts.structure);
         expect(facts.purpose).toBe(owned.facts.purpose);
-        expect(facts.architecture).toEqual(owned.facts.architecture);
-        expect(facts.firstTasks).toEqual(owned.facts.firstTasks);
+        expect(facts.architecture).toEqual(owned.checkedFacts.architecture);
+        expect(facts.firstTasks).toEqual(owned.checkedFacts.firstTasks);
         expect(facts.quickstart.commands).toContainEqual(owned.facts.quickstart.commands[0]);
         const manifest = JSON.parse(await readFile(join(output, "ANALYSIS_MANIFEST.json"), "utf8"));
         expect(manifest.repository.branch).toBe(ref);
         expect(manifest.repository.commitSha).toBe(owned.sha);
+        const missing = new Set(
+          manifest.analysis.pathCheck.missing.map((entry: { path: string }) => entry.path)
+        );
+        for (const path of rejectedPaths) expect(missing.has(path)).toBe(true);
         const docs = new Map<string, string>();
         for (const name of documentNames)
           docs.set(
@@ -78,9 +82,9 @@ describe("actual source-path resilience and literal display exports", () => {
           }
           for (const path of rejectedPaths) {
             if (format === "markdown")
-              expect(doc).toContain(literalPath(path, name === "ARCHITECTURE"));
+              expect(doc).not.toContain(literalPath(path, name === "ARCHITECTURE"));
             else
-              expect(htmlCode(doc)).toContain(
+              expect(htmlCode(doc)).not.toContain(
                 path.includes("outside") ? path : JSON.stringify(path)
               );
           }
@@ -135,7 +139,7 @@ describe("actual source-path resilience and literal display exports", () => {
           (index === 0 ? "./src/" : "./src/core%60%5Blib%5D%28v2%29/") + encodedFiles[index];
         expect(codemap).toContain(`[${literalPath(path)}](${relative})`);
       }
-      for (const path of rejectedPaths) expect(codemap).toContain(literalPath(path));
+      for (const path of rejectedPaths) expect(codemap).not.toContain(literalPath(path));
       expect(codemap).not.toMatch(/\]\([^\n)]*(?:outside|ud800|udc00|%EF%BF%BD)/);
       const architecture = await readFile(join(output, "ARCHITECTURE.md"), "utf8");
       expect(architecture).not.toContain("/blob/");

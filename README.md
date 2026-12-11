@@ -210,7 +210,7 @@ const tools = [
 
 // Agent autonomously decides which files to read
 const session = await client.createSession({
-  model: "claude-opus-4-5",
+  model: "claude-sonnet-4.6",
   systemMessage: { content: systemPrompt },
   tools,
   streaming: true,
@@ -232,7 +232,7 @@ await session.sendAndWait({ prompt: analysisPrompt });
 
 1. **Multi-turn Conversations** - Agent iterates until it has enough information
 2. **Tool Calling** - Custom tools for file reading, searching, and metadata
-3. **Model Selection** - Automatic fallback through claude-opus-4-5 → claude-sonnet-4-5
+3. **Model Selection** - Picks the best Claude model the Copilot account lists, with a static fallback
 4. **Streaming** - Real-time progress updates during analysis
 5. **Schema Validation** - Zod schemas validate output, with auto-retry on failures
 
@@ -277,7 +277,7 @@ The Copilot SDK transforms what would be a simple template-filler into an intell
 - **Tech Radar** - Identify modern, stable, legacy, and risky technologies
 - **Change Impact Analysis** - Understand how file changes affect the codebase
 - **Codebase Metrics & Hotspots** - Deterministic `METRICS.md` with language breakdown, largest-file hotspots, test-to-source ratio, and an Approachability score (0-100 + grade)
-- **Repo Health Check** - Deterministic `HEALTH.md` scoring onboarding-readiness across documentation, community, quality, and automation signals (0-100 + grade) with prioritized, actionable recommendations
+- **Repo Health Check** - Deterministic `HEALTH.md` scoring onboarding-readiness across documentation, community, quality, and automation signals (0-100 + grade) with prioritized, actionable recommendations. Lint and format settings kept in `package.json` or `pyproject.toml` count, and Go modules get credit for gofmt
 - **Environment Doctor** - Diagnose Node, git, GitHub CLI/auth, mermaid-cli, and cache health with `bootcamp doctor` (`--json` for CI)
 - **Combined Scan Dashboard** - `bootcamp scan` reports health, metrics, security, and onboarding risk from a single clone, with an absolute `--check` CI gate and optional baseline regression comparison
 - **Module Coupling Map** - `bootcamp coupling` ranks modules by import coupling to reveal the load-bearing core, orchestrator hubs, and possibly-orphaned dead code
@@ -426,6 +426,15 @@ Optional reports depend on the selected style and available analysis. BOOTCAMP's
 generated Next Steps links include only documents in the assembled kit, including
 output exclusions and formatter removals. Explicit repository or formatter text
 is preserved; a formatter that replaces the navigation owns its links.
+
+Every repository path the analysis names (key directories and files, entry
+points, test and docs directories, CI workflow files, component directories,
+code-example files, starter-task files and cited sources) is looked up in the
+checkout with exact letter case. Paths that are not there are left out of the
+generated documents, the confidence badge is lowered (to Medium, or to Low when
+a quarter or more of the named paths are missing) with a one-line note under
+it, and `ANALYSIS_MANIFEST.json` lists each removed path with the field it came
+from under `analysis.pathCheck`, next to the model's own `reportedConfidence`.
 
 Suggested commands and starter tasks may include a source excerpt. The guides and
 manifest distinguish excerpts matched in the selected, loaded scan from
@@ -805,6 +814,11 @@ bootcamp security ./my-repo --json
 # CI gate: fail on a partial scan or a score below the minimum (default 70)
 bootcamp security ./my-repo --check --min-score 80
 ```
+
+Header, rate-limiting and request-validation advice only appears for projects that
+serve HTTP: a server framework among runtime dependencies, or first-party code that
+starts a server. A server framework used only in tests does not count, and JSON
+reports this as `servesHttp`.
 
 When the scan exceeds `--max-files`, the score is provisional and JSON sets
 `scanTruncated` to `true`. Increase the file cap before relying on the report.
@@ -1470,7 +1484,7 @@ export default {
     audience: "all",
     focus: "all",
     style: "oss",
-    model: "claude-sonnet-4-5",
+    model: "claude-sonnet-4.6",
     maxFiles: 200,
   },
   customStyle: {
@@ -1602,13 +1616,16 @@ npm run test:coverage
 
 ## Model Configuration
 
-The tool uses these models in order of preference:
+The tool asks the Copilot SDK which models your account offers and tries the
+Claude models there first: Opus, then Sonnet, then Haiku, newest version first.
+Variants with a suffix (such as `-fast`) and models your policy disables are
+skipped. If the list cannot be read, it falls back to:
 
-1. `claude-opus-4-5`
-2. `claude-sonnet-4-5`
-3. `claude-sonnet-4-20250514`
+1. `claude-sonnet-4.6`
+2. `claude-sonnet-4.5`
 
-Set `--model` to override.
+Copilot model identifiers use dotted versions. Set `--model` to try a specific
+model first.
 
 ## Tech Stack
 

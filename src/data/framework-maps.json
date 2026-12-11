@@ -102,5 +102,31 @@
     "actix-web": "Actix Web",
     "rocket": "Rocket",
     "axum": "Axum"
-  }
+  },
+  "serverFrameworks": [
+    "Express",
+    "Fastify",
+    "Hono",
+    "Koa",
+    "Hapi",
+    "NestJS",
+    "Next.js",
+    "Nuxt.js",
+    "Remix",
+    "Flask",
+    "Django",
+    "FastAPI",
+    "Tornado",
+    "Pyramid",
+    "Bottle",
+    "Gin",
+    "Gorilla Mux",
+    "Echo",
+    "Fiber",
+    "Rails",
+    "Sinatra",
+    "Actix Web",
+    "Rocket",
+    "Axum"
+  ]
 }

@@ -56,6 +56,7 @@ export {
 export {
   cloneRepo,
   detectFrameworksFromDeps,
+  frameworkDependencyNames,
   listFilesByPattern,
   mergeFrameworksFromDeps,
   parseGitHubUrl,

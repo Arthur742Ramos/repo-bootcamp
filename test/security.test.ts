@@ -9,8 +9,9 @@ import {
   analyzeSecurityPatterns,
   type SecurityAnalysis,
 } from "../src/security.js";
-import { mkdir, rm, writeFile } from "fs/promises";
-import { join } from "path";
+import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
 import type { FileInfo } from "../src/types.js";
 
 describe("getSecurityGrade", () => {
@@ -608,5 +609,127 @@ describe("analyzeSecurityPatterns", () => {
     const result = await analyzeSecurityPatterns(testDir, files);
 
     expect(result.findings.length).toBe(0);
+  });
+});
+
+describe("HTTP server awareness", () => {
+  let dir: string;
+
+  async function repo(files: Record<string, string>): Promise<FileInfo[]> {
+    dir = await mkdtemp(join(tmpdir(), "rb-security-server-"));
+    const infos: FileInfo[] = [];
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), content);
+      infos.push({ path: name, size: content.length, isDirectory: false });
+    }
+    return infos;
+  }
+
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  const libraryAnalysis = (overrides: Partial<SecurityAnalysis> = {}): SecurityAnalysis => ({
+    score: 100,
+    authPatterns: [],
+    securityDeps: [],
+    findings: [],
+    secretsHandling: {
+      envFiles: [],
+      configFiles: [],
+      gitignoreSecrets: false,
+      hasEnvExample: false,
+    },
+    headers: { hasHelmet: false, hasCors: false, hasCSP: false },
+    hasRateLimiting: false,
+    hasInputValidation: false,
+    hasSqlInjectionPrevention: false,
+    sourceFilesScanned: 3,
+    servesHttp: false,
+    ...overrides,
+  });
+
+  it("does not treat a server framework used only in tests as a server", async () => {
+    const files = await repo({
+      "source/index.ts": "export default function fetchJson(url: string) { return fetch(url); }",
+      "test/helpers/server.ts": "import express from 'express';\nconst app = express();",
+    });
+    const result = await analyzeSecurityPatterns(dir, files, {
+      name: "http-client",
+      devDependencies: { express: "^4.0.0" },
+    });
+    expect(result.servesHttp).toBe(false);
+  });
+
+  it("detects a server from a runtime dependency", async () => {
+    const files = await repo({ "src/index.ts": "export {};" });
+    const result = await analyzeSecurityPatterns(dir, files, {
+      dependencies: { fastify: "^5.0.0" },
+    });
+    expect(result.servesHttp).toBe(true);
+  });
+
+  it("detects a server from first-party source", async () => {
+    const files = await repo({
+      "src/server.ts": "import http from 'node:http';\nhttp.createServer(handler).listen(3000);",
+    });
+    const result = await analyzeSecurityPatterns(dir, files, { dependencies: {} });
+    expect(result.servesHttp).toBe(true);
+  });
+
+  it("detects a server framework in a Python or Go manifest", async () => {
+    const python = await repo({ "requirements.txt": "requests==2.31\nFlask>=3.0\n" });
+    expect((await analyzeSecurityPatterns(dir, python)).servesHttp).toBe(true);
+    await rm(dir, { recursive: true, force: true });
+
+    const go = await repo({
+      "go.mod": "module example.com/api\n\nrequire github.com/gin-gonic/gin v1.10.0\n",
+    });
+    expect((await analyzeSecurityPatterns(dir, go)).servesHttp).toBe(true);
+  });
+
+  it("reports no server when manifests list no server framework", async () => {
+    const files = await repo({
+      "pyproject.toml": '[project]\nname = "parser"\ndependencies = ["requests>=2"]\n',
+      "parser/core.py": "def parse(text):\n    return text.split()\n",
+    });
+    expect((await analyzeSecurityPatterns(dir, files)).servesHttp).toBe(false);
+  });
+
+  it("leaves server status unknown when there is nothing to tell from", async () => {
+    const files = await repo({ "lib/util.rb": "def helper; end" });
+    expect((await analyzeSecurityPatterns(dir, files)).servesHttp).toBeUndefined();
+  });
+
+  it("skips server-only advice for a project with no HTTP server", () => {
+    const docs = generateSecurityDocs(libraryAnalysis(), "http-client");
+    expect(docs).toContain("No HTTP server detected");
+    expect(docs).not.toContain("helmet");
+    expect(docs).not.toContain("rate limiting for API endpoints");
+    expect(docs).not.toContain("No validation library detected");
+    expect(docs).not.toContain(".env.example");
+    expect(docs).toContain("No major recommendations");
+  });
+
+  it("still asks for .env.example when a non-server project has env files", () => {
+    const docs = generateSecurityDocs(
+      libraryAnalysis({
+        secretsHandling: {
+          envFiles: [".env"],
+          configFiles: [],
+          gitignoreSecrets: true,
+          hasEnvExample: false,
+        },
+      }),
+      "worker"
+    );
+    expect(docs).toContain(".env.example");
+  });
+
+  it("keeps server advice when server status is unknown", () => {
+    const docs = generateSecurityDocs(libraryAnalysis({ servesHttp: undefined }), "app");
+    expect(docs).toContain("Add `helmet` middleware");
+    expect(docs).toContain("No rate limiting detected");
   });
 });

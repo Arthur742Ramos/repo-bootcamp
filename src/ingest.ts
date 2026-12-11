@@ -1088,6 +1088,29 @@ export function detectFrameworksFromDeps(depNames: string[]): string[] {
 }
 
 /**
+ * Display names of frameworks that serve HTTP (from data/framework-maps.json). When one of these is only a
+ * dev dependency it is almost always a test fixture (an HTTP client library that
+ * spins up Express in its tests, say), not the project's own stack.
+ */
+export const SERVER_FRAMEWORKS: ReadonlySet<string> = new Set(frameworkMaps.serverFrameworks);
+
+/**
+ * Pick the dependency names that should drive framework detection: every runtime
+ * dependency, plus dev dependencies except server frameworks that appear only there.
+ * Front-end frameworks and Electron stay, since projects often list them as dev
+ * dependencies of their build.
+ */
+export function frameworkDependencyNames(runtime: string[], dev: string[]): string[] {
+  const runtimeSet = new Set(runtime.map((name) => name.toLowerCase()));
+  const devNames = dev.filter((name) => {
+    if (runtimeSet.has(name.toLowerCase())) return true;
+    const framework = DEPENDENCY_FRAMEWORKS[name.toLowerCase()] ?? DEPENDENCY_FRAMEWORKS[name];
+    return !framework || !SERVER_FRAMEWORKS.has(framework);
+  });
+  return [...runtime, ...devNames];
+}
+
+/**
  * Merge frameworks detected from dependencies into stack info
  * Should be called after extractDependencies() in the main flow
  */

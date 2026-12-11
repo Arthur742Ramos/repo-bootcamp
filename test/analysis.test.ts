@@ -51,7 +51,9 @@ vi.mock("../src/impact.js", () => ({
   getKeyFilesForImpact: getKeyFilesForImpactMock,
 }));
 
-vi.mock("../src/ingest.js", () => ({
+vi.mock("../src/ingest.js", async (importOriginal) => ({
+  frameworkDependencyNames: (await importOriginal<typeof import("../src/ingest.js")>())
+    .frameworkDependencyNames,
   mergeFrameworksFromDeps: mergeFrameworksFromDepsMock,
 }));
 
