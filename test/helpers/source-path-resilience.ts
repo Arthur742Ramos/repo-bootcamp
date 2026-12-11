@@ -163,7 +163,7 @@ export async function fixture(includeMalformed = true) {
  * document.
  */
 function checked(facts: RepoFacts): RepoFacts {
-  const keep = (paths: string[]) => paths.filter((path) => !rejectedPaths.includes(path));
+  const keep = (paths: string[] = []) => paths.filter((path) => !rejectedPaths.includes(path));
   const result = structuredClone(facts);
   result.sources = keep(result.sources);
   result.structure.sources = keep(result.structure.sources);
