@@ -11,6 +11,7 @@ import { tmpdir } from "os";
 import {
   parseGitHubUrl,
   detectFrameworksFromDeps,
+  frameworkDependencyNames,
   mergeFrameworksFromDeps,
   scanRepo,
   readRepoFile,
@@ -253,6 +254,27 @@ describe("detectFrameworksFromDeps", () => {
   it("handles empty input", () => {
     const frameworks = detectFrameworksFromDeps([]);
     expect(frameworks).toHaveLength(0);
+  });
+});
+
+describe("frameworkDependencyNames", () => {
+  it("drops a server framework that is only a dev dependency", () => {
+    const names = frameworkDependencyNames([], ["express", "ava", "xo"]);
+    expect(names).toEqual(["ava", "xo"]);
+    expect(detectFrameworksFromDeps(names)).toEqual([]);
+  });
+
+  it("keeps a server framework that is also a runtime dependency", () => {
+    expect(frameworkDependencyNames(["express"], ["Express", "vitest"])).toEqual([
+      "express",
+      "Express",
+      "vitest",
+    ]);
+  });
+
+  it("keeps front-end frameworks and Electron listed as dev dependencies", () => {
+    const names = frameworkDependencyNames(["lodash"], ["svelte", "electron", "fastify"]);
+    expect(detectFrameworksFromDeps(names).sort()).toEqual(["Electron", "Svelte"]);
   });
 });
 

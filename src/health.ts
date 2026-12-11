@@ -8,7 +8,8 @@
  * prioritized list of concrete recommendations.
  *
  * Everything here is computed from the scanned file list (and, when available,
- * README/CONTRIBUTING contents) so results are stable across runs.
+ * README/CONTRIBUTING contents and root manifests such as package.json) so results
+ * are stable across runs.
  */
 
 import type { FileInfo, ScanResult } from "./types.js";
@@ -90,6 +91,62 @@ interface DetectionContext {
   paths: string[];
   readmeLength: number;
   hasCi: boolean;
+  /** Lint/format tools configured inside a root manifest rather than a dedicated file. */
+  manifestTools: ManifestTools;
+}
+
+/** Quality tooling found inside a root manifest, with the manifest that declared it. */
+interface ManifestTools {
+  linter?: string;
+  formatter?: string;
+}
+
+/**
+ * Keys in a root package.json (config blocks or devDependency names) that show a
+ * linter is set up. Tools like xo and standard are usually configured only here.
+ */
+const PACKAGE_JSON_LINTER_KEY =
+  /"(eslintConfig|eslint|xo|standard|semistandard|ts-standard|@biomejs\/biome|oxlint)"\s*:/;
+/** Keys in a root package.json that show a formatter is set up. */
+const PACKAGE_JSON_FORMATTER_KEY = /"(prettier|@biomejs\/biome|dprint)"\s*:/;
+/** Tables in pyproject.toml that configure a Python linter. */
+const PYPROJECT_LINTER_TABLE = /^\[tool\.(ruff|pylint|flake8|flakeheaven)(\.[^\]]*)?\]/m;
+/** Tables in pyproject.toml that configure a Python formatter. */
+const PYPROJECT_FORMATTER_TABLE = /^\[tool\.(black|yapf|ruff\.format|autopep8)\]/m;
+
+/** Find a root-level manifest's contents in the scan's key-file sample. */
+function rootManifest(scan: ScanResult, name: string): string | undefined {
+  const sample = scan.keySourceFiles;
+  if (!(sample instanceof Map)) return undefined;
+  for (const [path, content] of sample) {
+    if (normalize(path).replace(/^\.\//, "") === name && typeof content === "string") {
+      return content;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Detect lint/format tooling that is configured inside a manifest. A repo that keeps
+ * xo or Prettier settings in package.json, Ruff or Black in pyproject.toml, or uses
+ * Go (whose gofmt is part of the toolchain) has this tooling even with no dotfile.
+ */
+function detectManifestTools(scan: ScanResult, paths: string[]): ManifestTools {
+  const tools: ManifestTools = {};
+  const packageJson = rootManifest(scan, "package.json");
+  if (packageJson) {
+    if (PACKAGE_JSON_LINTER_KEY.test(packageJson)) tools.linter = "package.json";
+    if (PACKAGE_JSON_FORMATTER_KEY.test(packageJson)) tools.formatter = "package.json";
+  }
+  const pyproject = rootManifest(scan, "pyproject.toml");
+  if (pyproject) {
+    if (!tools.linter && PYPROJECT_LINTER_TABLE.test(pyproject)) tools.linter = "pyproject.toml";
+    if (!tools.formatter && PYPROJECT_FORMATTER_TABLE.test(pyproject)) {
+      tools.formatter = "pyproject.toml";
+    }
+  }
+  if (!tools.formatter && paths.includes("go.mod")) tools.formatter = "go.mod (gofmt)";
+  return tools;
 }
 
 function computeReadmeLength(scan: ScanResult, files: FileInfo[]): number {
@@ -118,7 +175,7 @@ function buildContext(scan: ScanResult): DetectionContext {
     hasPath(paths, /(^|\/)appveyor\.yml$/);
   const hasCi = Boolean(scan.stack?.hasCi) || ciFromFiles;
 
-  return { paths, readmeLength, hasCi };
+  return { paths, readmeLength, hasCi, manifestTools: detectManifestTools(scan, paths) };
 }
 
 interface CheckSpec {
@@ -135,6 +192,10 @@ interface CheckSpec {
 
 function present(label: string): { status: HealthStatus; detail: string } {
   return { status: "pass", detail: `${label} present` };
+}
+
+function presentIn(label: string, source: string): { status: HealthStatus; detail: string } {
+  return { status: "pass", detail: `${label} present in ${source}` };
 }
 
 function missing(
@@ -299,13 +360,15 @@ const CHECK_SPECS: CheckSpec[] = [
     evaluate: (ctx) =>
       hasPath(
         ctx.paths,
-        /(^|\/)(\.eslintrc(\.[a-z]+)?|eslint\.config\.[a-z]+|\.stylelintrc(\.[a-z]+)?|\.pylintrc|\.flake8|ruff\.toml|\.ruff\.toml|\.golangci\.ya?ml|\.rubocop\.yml|tslint\.json|biome\.jsonc?)$/
+        /(^|\/)(\.eslintrc(\.[a-z]+)?|eslint\.config\.[a-z]+|\.stylelintrc(\.[a-z]+)?|\.pylintrc|\.flake8|ruff\.toml|\.ruff\.toml|\.golangci\.ya?ml|\.rubocop\.yml|tslint\.json|biome\.jsonc?|\.xo-config(\.[a-z]+)?)$/
       )
         ? present("Linter configuration")
-        : missing(
-            "Linter configuration",
-            "Add a linter config (e.g. ESLint, Ruff, golangci-lint) to keep contributions consistent"
-          ),
+        : ctx.manifestTools.linter
+          ? presentIn("Linter configuration", ctx.manifestTools.linter)
+          : missing(
+              "Linter configuration",
+              "Add a linter config (e.g. ESLint, Ruff, golangci-lint) to keep contributions consistent"
+            ),
   },
   {
     id: "formatter-config",
@@ -318,10 +381,12 @@ const CHECK_SPECS: CheckSpec[] = [
         /(^|\/)(\.prettierrc(\.[a-z]+)?|prettier\.config\.[a-z]+|\.clang-format|rustfmt\.toml|\.rustfmt\.toml|\.scalafmt\.conf|dprint\.jsonc?|biome\.jsonc?)$/
       )
         ? present("Formatter configuration")
-        : missing(
-            "Formatter configuration",
-            "Add an auto-formatter config (e.g. Prettier, rustfmt, clang-format) to avoid style churn"
-          ),
+        : ctx.manifestTools.formatter
+          ? presentIn("Formatter configuration", ctx.manifestTools.formatter)
+          : missing(
+              "Formatter configuration",
+              "Add an auto-formatter config (e.g. Prettier, rustfmt, clang-format) to avoid style churn"
+            ),
   },
   {
     id: "editorconfig",

@@ -122,6 +122,20 @@ describe("runSecurityCommand", () => {
     expect(logSpy).toHaveBeenCalled();
   });
 
+  it("says when header and rate-limit checks do not apply", async () => {
+    analyzeSecurityPatternsMock.mockResolvedValue({ ...makeAnalysis(90), servesHttp: false });
+    await runSecurityCommand("https://github.com/test/repo", {});
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("No HTTP server detected");
+  });
+
+  it("omits the no-server note when a server is detected", async () => {
+    analyzeSecurityPatternsMock.mockResolvedValue({ ...makeAnalysis(90), servesHttp: true });
+    await runSecurityCommand("https://github.com/test/repo", {});
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).not.toContain("No HTTP server detected");
+  });
+
   it("honors a custom maxFiles", async () => {
     await runSecurityCommand("https://github.com/test/repo", { maxFiles: 50 });
     expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 50, { probeTruncation: true });

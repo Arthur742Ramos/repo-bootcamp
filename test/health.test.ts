@@ -10,6 +10,7 @@ import type { FileInfo, ScanResult, StackInfo } from "../src/types.js";
 interface ScanOverrides {
   readme?: string | null;
   stack?: Partial<StackInfo>;
+  keySourceFiles?: Record<string, string>;
 }
 
 function scan(
@@ -25,6 +26,9 @@ function scan(
     files: full,
     readme: overrides.readme,
     stack: overrides.stack,
+    keySourceFiles: overrides.keySourceFiles
+      ? new Map(Object.entries(overrides.keySourceFiles))
+      : undefined,
   } as unknown as ScanResult;
 }
 
@@ -165,6 +169,72 @@ describe("computeRepoHealth", () => {
   it("normalizes Windows-style backslash paths", () => {
     const health = computeRepoHealth(scan([{ path: "src\\index.ts" }, { path: "README.md" }]));
     expect(health.checks.find((c) => c.id === "readme-present")?.status).toBe("pass");
+  });
+});
+
+describe("lint and format tooling kept in manifests", () => {
+  const check = (health: RepoHealth, id: string) => health.checks.find((c) => c.id === id);
+
+  it("finds a linter and formatter configured in package.json", () => {
+    const pkg = JSON.stringify({
+      name: "http-client",
+      scripts: { test: "xo && ava" },
+      devDependencies: { xo: "^0.59.0", prettier: "^3.0.0" },
+      xo: { prettier: true },
+    });
+    const health = computeRepoHealth(
+      scan([{ path: "package.json" }, { path: "source/index.ts" }], {
+        keySourceFiles: { "package.json": pkg },
+      })
+    );
+    expect(check(health, "linter-config")).toMatchObject({
+      status: "pass",
+      detail: "Linter configuration present in package.json",
+    });
+    expect(check(health, "formatter-config")?.status).toBe("pass");
+  });
+
+  it("does not count a tool named only in keywords or scripts", () => {
+    const pkg = JSON.stringify({
+      keywords: ["eslint", "prettier"],
+      scripts: { lint: "eslint .", format: "prettier --write ." },
+    });
+    const health = computeRepoHealth(
+      scan([{ path: "package.json" }], { keySourceFiles: { "package.json": pkg } })
+    );
+    expect(check(health, "linter-config")?.status).toBe("fail");
+    expect(check(health, "formatter-config")?.status).toBe("fail");
+  });
+
+  it("ignores a package.json that is not at the repo root", () => {
+    const pkg = JSON.stringify({ devDependencies: { eslint: "^9.0.0" } });
+    const health = computeRepoHealth(
+      scan([{ path: "examples/app/package.json" }], {
+        keySourceFiles: { "examples/app/package.json": pkg },
+      })
+    );
+    expect(check(health, "linter-config")?.status).toBe("fail");
+  });
+
+  it("finds Ruff and Black tables in pyproject.toml", () => {
+    const pyproject =
+      '[project]\nname = "x"\n\n[tool.ruff.lint]\nselect = ["E"]\n\n[tool.black]\nline-length = 100\n';
+    const health = computeRepoHealth(
+      scan([{ path: "pyproject.toml" }], { keySourceFiles: { "pyproject.toml": pyproject } })
+    );
+    expect(check(health, "linter-config")?.detail).toBe(
+      "Linter configuration present in pyproject.toml"
+    );
+    expect(check(health, "formatter-config")?.status).toBe("pass");
+  });
+
+  it("counts gofmt as the formatter for a Go module", () => {
+    const health = computeRepoHealth(scan([{ path: "go.mod" }, { path: "main.go" }]));
+    expect(check(health, "formatter-config")).toMatchObject({
+      status: "pass",
+      detail: "Formatter configuration present in go.mod (gofmt)",
+    });
+    expect(check(health, "linter-config")?.status).toBe("fail");
   });
 });
 

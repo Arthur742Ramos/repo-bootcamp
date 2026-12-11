@@ -86,6 +86,11 @@ function printReport(analysis: SecurityAnalysis, repoName: string, filesScanned:
     `  ${checkmark(analysis.secretsHandling.gitignoreSecrets)} secrets git-ignored` +
       `   ${checkmark(analysis.secretsHandling.hasEnvExample)} .env.example present`
   );
+  if (analysis.servesHttp === false) {
+    console.log(
+      chalk.dim("  No HTTP server detected, so headers, rate limiting and validation do not apply.")
+    );
+  }
   console.log();
 
   if (analysis.securityDeps.length > 0) {
