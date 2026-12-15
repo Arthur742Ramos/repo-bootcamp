@@ -7,6 +7,7 @@ import {
   type RepoHealth,
 } from "../health.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
+import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
@@ -19,6 +20,8 @@ export interface HealthCommandOptions {
   exclude?: string[];
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero when the scan is partial or the score is below `minScore` (CI gate). */

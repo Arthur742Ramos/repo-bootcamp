@@ -68,6 +68,7 @@ const security: z.ZodType<SecurityAnalysis> = z.object({
   hasInputValidation: z.boolean(),
   hasSqlInjectionPrevention: z.boolean(),
   sourceFilesScanned: z.number().int().nonnegative().optional(),
+  sourceFilesTruncated: z.boolean().optional(),
 });
 const impact: z.ZodType<ChangeImpact[]> = z.array(
   z.object({

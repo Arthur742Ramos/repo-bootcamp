@@ -235,9 +235,13 @@ describe("runSecurityCommand", () => {
       ],
     });
     await runSecurityCommand("https://github.com/test/repo", { format: "sarif" });
+    expect(analyzeSecurityPatternsMock).toHaveBeenCalledWith("/tmp/cloned-repo", [], undefined, {
+      maxSourceFiles: Infinity,
+    });
     const sarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
     expect(sarif.version).toBe("2.1.0");
     expect(sarif.runs[0].tool.driver.name).toBe("repo-bootcamp");
+    expect(sarif.runs[0].invocations).toEqual([{ executionSuccessful: true }]);
     expect(sarif.runs[0].tool.driver.rules).toHaveLength(1);
     expect(sarif.runs[0].tool.driver.rules[0].properties["security-severity"]).toBe("7.8");
     expect(sarif.runs[0].results).toHaveLength(2);
@@ -250,5 +254,30 @@ describe("runSecurityCommand", () => {
       runSecurityCommand("https://github.com/test/repo", { format: "xml" as never })
     ).rejects.toThrow("process.exit");
     expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("marks SARIF incomplete and exits non-zero on truncated scans even without --check", async () => {
+    scanMock.mockResolvedValueOnce({ files: [], readme: null, stack: {}, scanTruncated: true });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { format: "sarif" })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    const walkSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(walkSarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(walkSarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
+
+    logSpy.mockClear();
+    mockExit.mockClear();
+    analyzeSecurityPatternsMock.mockResolvedValueOnce({
+      ...makeAnalysis(90),
+      sourceFilesTruncated: true,
+    });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { format: "sarif" })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    const sourceSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(sourceSarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(sourceSarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
   });
 });

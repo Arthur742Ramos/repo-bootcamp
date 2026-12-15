@@ -21,7 +21,7 @@ import {
 import { updateSourcePathPrefix } from "../services/scan-scope.js";
 import { normalizeScanScope, resolveRunConfiguration } from "../services/config-resolution.js";
 import { writeGeneratedOutputs } from "../services/output-writer.js";
-import type { BootcampOptions, RepoFacts } from "../types.js";
+import type { BootcampOptions, RepoFacts, RepoInfo, ScanResult } from "../types.js";
 import { createAnalysisManifest } from "../manifest.js";
 import { verifyCitation } from "../evidence.js";
 import { SKIP_DIRS, isPathInsideDir } from "../utils.js";
@@ -37,6 +37,26 @@ interface ProgressEvent {
   phase?: string;
   message: string;
   data?: unknown;
+}
+
+interface AskCheckoutData {
+  repoPath: string;
+  repoInfo: RepoInfo;
+  scanResult: ScanResult;
+  analysisRepoPath: string;
+}
+
+interface AskCheckoutHandle {
+  data?: AskCheckoutData;
+  initPromise?: Promise<AskCheckoutData>;
+  activeBorrowers: number;
+  cleanupRequested: boolean;
+  cleanedUp: boolean;
+}
+
+interface AskManifest {
+  repository?: { branch?: string };
+  options?: { maxFiles?: number; subdir?: string };
 }
 
 /**
@@ -70,15 +90,12 @@ interface AnalysisJob {
   completedAt?: number;
   abortController: AbortController;
   emitter: EventEmitter;
-  /** Cached answers for repeated follow-up questions on this job (normalized key -> response). */
+  /** Cached answers for repeated follow-up questions on this job (trimmed question -> response). */
   askCache?: Map<string, { answer: string; html: string }>;
   /** Optional reusable shallow checkout for follow-up questions when --reuse-checkout is enabled. */
-  askCheckout?: {
-    repoPath: string;
-    repoInfo: import("../types.js").RepoInfo;
-    scanResult: import("../types.js").ScanResult;
-    analysisRepoPath: string;
-  };
+  askCheckout?: AskCheckoutHandle;
+  /** Set once job cleanup starts so no new reusable checkout is retained. */
+  askCheckoutClosed?: boolean;
 }
 
 /** Options controlling Express route behavior for the local web server. */
@@ -96,23 +113,108 @@ const MAX_ASK_CACHE_ENTRIES = 20;
 
 let pruneTimer: NodeJS.Timeout | null = null;
 
-async function cleanupJobAskCheckout(job: AnalysisJob): Promise<void> {
-  const checkout = job.askCheckout;
-  job.askCheckout = undefined;
-  if (!checkout) return;
+async function finalizeAskCheckoutCleanup(handle: AskCheckoutHandle, jobId: string): Promise<void> {
+  if (handle.cleanedUp || handle.activeBorrowers > 0 || !handle.data) {
+    return;
+  }
+  handle.cleanedUp = true;
   try {
-    await cleanupRepository(checkout.repoPath);
+    await cleanupRepository(handle.data.repoPath);
   } catch (error: unknown) {
     console.error(
-      `[web] Failed to remove follow-up checkout for job ${job.id}: ${getErrorMessage(error, "Unknown cleanup error")}`
+      `[web] Failed to remove follow-up checkout for job ${jobId}: ${getErrorMessage(error, "Unknown cleanup error")}`
     );
+  }
+}
+
+async function releaseAskCheckout(handle: AskCheckoutHandle, jobId: string): Promise<void> {
+  handle.activeBorrowers = Math.max(0, handle.activeBorrowers - 1);
+  if (handle.activeBorrowers === 0 && handle.cleanupRequested) {
+    await finalizeAskCheckoutCleanup(handle, jobId);
+  }
+}
+
+async function prepareAskCheckout(
+  job: AnalysisJob,
+  manifest: AskManifest | undefined
+): Promise<AskCheckoutData> {
+  const repoInfo = parseGitHubUrl(job.repoUrl);
+  const branch = manifest?.repository?.branch;
+  const repoPath = await cloneRepository(repoInfo, branch, false);
+  try {
+    const maxFiles = clampMaxFiles(manifest?.options?.maxFiles);
+    const scope = buildWebOptions({ subdir: job.subdir ?? manifest?.options?.subdir });
+    normalizeScanScope(scope);
+    const scanResult = scope.subdir
+      ? await scanRepositoryFiles(repoPath, maxFiles, { subdir: scope.subdir })
+      : await scanRepositoryFiles(repoPath, maxFiles);
+    await updateSourcePathPrefix(repoPath, scope.subdir, repoInfo);
+    const analysisRepoPath = scope.subdir ? resolve(repoPath, scope.subdir) : repoPath;
+    return { repoPath, repoInfo, scanResult, analysisRepoPath };
+  } catch (error: unknown) {
+    await cleanupRepository(repoPath).catch((cleanupError: unknown) => {
+      console.error(`[web] Failed to clean up question checkout for job ${job.id}:`, cleanupError);
+    });
+    throw error;
+  }
+}
+
+function borrowSharedAskCheckout(
+  job: AnalysisJob,
+  manifest: AskManifest | undefined
+): { handle: AskCheckoutHandle; dataPromise: Promise<AskCheckoutData> } | null {
+  if (job.askCheckoutClosed || jobs.get(job.id) !== job) {
+    return null;
+  }
+  const existing = job.askCheckout;
+  if (existing && !existing.cleanupRequested) {
+    existing.activeBorrowers++;
+    const dataPromise = existing.data ? Promise.resolve(existing.data) : existing.initPromise!;
+    return { handle: existing, dataPromise };
+  }
+  const handle: AskCheckoutHandle = {
+    activeBorrowers: 1,
+    cleanupRequested: false,
+    cleanedUp: false,
+  };
+  job.askCheckout = handle;
+  handle.initPromise = prepareAskCheckout(job, manifest)
+    .then((data) => {
+      handle.data = data;
+      handle.initPromise = undefined;
+      if (job.askCheckoutClosed || jobs.get(job.id) !== job) {
+        handle.cleanupRequested = true;
+        if (job.askCheckout === handle) {
+          job.askCheckout = undefined;
+        }
+      }
+      return data;
+    })
+    .catch((error: unknown) => {
+      handle.initPromise = undefined;
+      if (job.askCheckout === handle) {
+        job.askCheckout = undefined;
+      }
+      throw error;
+    });
+  return { handle, dataPromise: handle.initPromise };
+}
+
+async function cleanupJobAskCheckout(job: AnalysisJob): Promise<void> {
+  job.askCheckoutClosed = true;
+  const handle = job.askCheckout;
+  job.askCheckout = undefined;
+  if (!handle) return;
+  handle.cleanupRequested = true;
+  if (handle.activeBorrowers === 0) {
+    await finalizeAskCheckoutCleanup(handle, job.id);
   }
 }
 
 export async function cleanupAllAskCheckouts(): Promise<void> {
   const cleanups: Promise<void>[] = [];
   for (const job of jobs.values()) {
-    if (job.askCheckout) cleanups.push(cleanupJobAskCheckout(job));
+    cleanups.push(cleanupJobAskCheckout(job));
   }
   await Promise.all(cleanups);
 }
@@ -858,50 +960,38 @@ export function registerRoutes(app: Application, routeOptions: RegisterRoutesOpt
         return;
       }
 
-      const normalizedQuestion = question.replace(/\s+/g, " ").toLowerCase();
-      const cached = job.askCache?.get(normalizedQuestion);
+      const cached = job.askCache?.get(question);
       if (cached) {
         res.json({ ...cached, cached: true });
         return;
       }
 
       const reuseCheckout = routeOptions.reuseAskCheckout === true;
-      let repoPath: string | null = null;
-      let ownsCheckout = false;
+      let sharedHandle: AskCheckoutHandle | null = null;
+      let perRequestRepoPath: string | null = null;
       try {
-        const manifest = job.result.manifest as
-          | { repository?: { branch?: string }; options?: { maxFiles?: number; subdir?: string } }
-          | undefined;
-        let repoInfo: import("../types.js").RepoInfo;
-        let scanResult: import("../types.js").ScanResult;
-        let analysisRepoPath: string;
+        const manifest = job.result.manifest as AskManifest | undefined;
+        let checkout: AskCheckoutData;
 
-        if (reuseCheckout && job.askCheckout) {
-          ({ repoPath, repoInfo, scanResult, analysisRepoPath } = job.askCheckout);
-        } else {
-          repoInfo = parseGitHubUrl(job.repoUrl);
-          const branch = manifest?.repository?.branch;
-          repoPath = await cloneRepository(repoInfo, branch, false);
-          ownsCheckout = true;
-          const maxFiles = clampMaxFiles(manifest?.options?.maxFiles);
-          const scope = buildWebOptions({ subdir: job.subdir ?? manifest?.options?.subdir });
-          normalizeScanScope(scope);
-          scanResult = scope.subdir
-            ? await scanRepositoryFiles(repoPath, maxFiles, { subdir: scope.subdir })
-            : await scanRepositoryFiles(repoPath, maxFiles);
-          await updateSourcePathPrefix(repoPath, scope.subdir, repoInfo);
-          analysisRepoPath = scope.subdir ? resolve(repoPath, scope.subdir) : repoPath;
-          if (reuseCheckout && jobs.get(jobId) === job) {
-            job.askCheckout = { repoPath, repoInfo, scanResult, analysisRepoPath };
-            ownsCheckout = false;
+        if (reuseCheckout) {
+          const borrowed = borrowSharedAskCheckout(job, manifest);
+          if (borrowed) {
+            sharedHandle = borrowed.handle;
+            checkout = await borrowed.dataPromise;
+          } else {
+            checkout = await prepareAskCheckout(job, manifest);
+            perRequestRepoPath = checkout.repoPath;
           }
+        } else {
+          checkout = await prepareAskCheckout(job, manifest);
+          perRequestRepoPath = checkout.repoPath;
         }
 
         const stats = job.result.stats as { model?: unknown };
         const answer = await quickAsk(
-          analysisRepoPath,
-          repoInfo,
-          scanResult,
+          checkout.analysisRepoPath,
+          checkout.repoInfo,
+          checkout.scanResult,
           question,
           false,
           typeof stats.model === "string" && stats.model !== "cache" ? stats.model : undefined
@@ -912,14 +1002,16 @@ export function registerRoutes(app: Application, routeOptions: RegisterRoutesOpt
           const oldest = job.askCache.keys().next().value;
           if (oldest !== undefined) job.askCache.delete(oldest);
         }
-        job.askCache.set(normalizedQuestion, payload);
+        job.askCache.set(question, payload);
         res.json(payload);
       } catch (error: unknown) {
         console.error(`[web] Follow-up question failed for job ${jobId}:`, error);
         res.status(500).json({ error: "Could not answer that question. Try again shortly." });
       } finally {
-        if (ownsCheckout && repoPath) {
-          await cleanupRepository(repoPath).catch((error: unknown) => {
+        if (sharedHandle) {
+          await releaseAskCheckout(sharedHandle, jobId);
+        } else if (perRequestRepoPath) {
+          await cleanupRepository(perRequestRepoPath).catch((error: unknown) => {
             console.error(`[web] Failed to clean up question checkout for job ${jobId}:`, error);
           });
         }

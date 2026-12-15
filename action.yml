@@ -92,8 +92,9 @@ runs:
         CHECK_GATE: ${{ inputs.check }}
       run: |
         set -euo pipefail
+        RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
         REPORT_FILE="$RUNNER_TEMP/bootcamp-scan.json"
-        ARGS=(scan "$TARGET_PATH" --json --max-files "$MAX_FILES")
+        ARGS=(scan "$RESOLVED_TARGET" --json --max-files "$MAX_FILES")
         if [ -n "$SUBDIR" ]; then
           ARGS+=(--subdir "$SUBDIR")
         fi
@@ -135,12 +136,15 @@ runs:
         SARIF_FILE: ${{ inputs.sarif-file }}
       run: |
         set -euo pipefail
+        RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
         mkdir -p "$(dirname "$SARIF_FILE")"
-        ARGS=(security "$TARGET_PATH" --format sarif --max-files "$MAX_FILES")
+        TMP_SARIF="$RUNNER_TEMP/bootcamp-security.sarif"
+        ARGS=(security "$RESOLVED_TARGET" --format sarif --max-files "$MAX_FILES")
         if [ -n "$SUBDIR" ]; then
           ARGS+=(--subdir "$SUBDIR")
         fi
-        node "$ACTION_PATH/dist/cli.js" "${ARGS[@]}" > "$SARIF_FILE"
+        node "$ACTION_PATH/dist/cli.js" "${ARGS[@]}" > "$TMP_SARIF"
+        mv "$TMP_SARIF" "$SARIF_FILE"
         echo "sarif-path=$SARIF_FILE" >> "$GITHUB_OUTPUT"
 
     - name: Summarize pull request onboarding impact
@@ -154,15 +158,16 @@ runs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
-        if [ -z "$BASE_SHA" ] || ! git -C "$TARGET_PATH" rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+        RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
+        if [ -z "$BASE_SHA" ] || ! git -C "$RESOLVED_TARGET" rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
           echo "Skipping PR onboarding summary because base commit $BASE_SHA is not available (use fetch-depth: 0)."
           exit 0
         fi
         BASE_DIR="$RUNNER_TEMP/bootcamp-pr-base"
-        git -C "$TARGET_PATH" worktree add --detach "$BASE_DIR" "$BASE_SHA"
-        trap 'git -C "$TARGET_PATH" worktree remove --force "$BASE_DIR"' EXIT
+        git -C "$RESOLVED_TARGET" worktree add --detach "$BASE_DIR" "$BASE_SHA"
+        trap 'git -C "$RESOLVED_TARGET" worktree remove --force "$BASE_DIR"' EXIT
         BASE_ARGS=(scan "$BASE_DIR" --json --max-files "$MAX_FILES")
-        HEAD_ARGS=(scan "$TARGET_PATH" --json --max-files "$MAX_FILES")
+        HEAD_ARGS=(scan "$RESOLVED_TARGET" --json --max-files "$MAX_FILES")
         if [ -n "$SUBDIR" ]; then
           BASE_ARGS+=(--subdir "$SUBDIR")
           HEAD_ARGS+=(--subdir "$SUBDIR")

@@ -710,16 +710,22 @@ async function extractJavaDependencies(
       return val.replace(/\$\{([^}]+)\}/g, (full, key: string) => props.get(key.trim()) ?? full);
     };
 
-    // Exclude <dependencyManagement> declarations from direct dependencies
-    const directXml = rawPom.replace(
-      /<dependencyManagement\b[^>]*>[\s\S]*?<\/dependencyManagement>/gi,
-      ""
+    const stripXmlBlock = (xml: string, tag: string): string =>
+      xml.replace(new RegExp(`<${tag}(?:\\s[^>]*)?(?<!/)>[\\s\\S]*?<\\/${tag}\\s*>`, "gi"), "");
+
+    // Exclude <dependencyManagement> and plugin blocks (<build>, <reporting>, <plugins>)
+    // so BOM entries and build/reporting plugin dependencies are not reported as project deps
+    const directXml = ["dependencyManagement", "build", "reporting", "plugins"].reduce(
+      stripXmlBlock,
+      rawPom
     );
     const runtime: Dependency[] = [];
     const dev: Dependency[] = [];
     const seen = new Set<string>();
 
-    for (const block of directXml.matchAll(/<dependency\b[^>]*>([\s\S]*?)<\/dependency>/gi)) {
+    for (const block of directXml.matchAll(
+      /<dependency(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/dependency\s*>/gi
+    )) {
       const body = block[1];
       const groupId = extractXmlTagText(body, "groupId");
       const artifactId = extractXmlTagText(body, "artifactId");

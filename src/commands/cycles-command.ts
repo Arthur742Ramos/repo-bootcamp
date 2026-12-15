@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { buildImportGraph } from "../impact.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import { detectCyclesInImportGraph, type Cycle } from "../cycles.js";
+import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
@@ -15,6 +16,8 @@ export interface CyclesCommandOptions {
   exclude?: string[];
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the cycle report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero if the scan hits its cap or exceeds maxCycles (CI gate). */

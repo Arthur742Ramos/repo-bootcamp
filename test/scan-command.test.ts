@@ -279,4 +279,25 @@ describe("runScanCommand", () => {
     ).rejects.toThrow("process.exit");
     expect(mockExit).toHaveBeenCalledWith(1);
   });
+
+  it("emits exhaustive SARIF and exits non-zero on truncated scans even without --check", async () => {
+    await runScanCommand("https://github.com/test/repo", { format: "sarif" });
+    expect(analyzeSecurityPatternsMock).toHaveBeenCalledWith("/tmp/cloned-repo", [], undefined, {
+      maxSourceFiles: Infinity,
+    });
+    const completeSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(completeSarif.version).toBe("2.1.0");
+    expect(completeSarif.runs[0].invocations).toEqual([{ executionSuccessful: true }]);
+    expect(mockExit).not.toHaveBeenCalled();
+
+    logSpy.mockClear();
+    scanMock.mockResolvedValueOnce({ files: [{}], stack: { languages: [] }, scanTruncated: true });
+    await expect(
+      runScanCommand("https://github.com/test/repo", { format: "sarif", maxFiles: 1 })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    const truncatedSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(truncatedSarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(truncatedSarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
+  });
 });

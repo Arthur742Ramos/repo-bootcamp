@@ -47,7 +47,7 @@ function normalizePublishDest(dest?: string): string {
   if (!normalized || normalized === ".") return "";
   const segments = normalized.split("/");
   for (const segment of segments) {
-    if (!segment || segment === "." || segment === ".." || segment === ".git") {
+    if (!segment || segment === "." || segment === ".." || segment.toLowerCase() === ".git") {
       throw new Error(
         `Invalid publish destination: ${JSON.stringify(dest)}. Path segments cannot be ".", "..", or ".git".`
       );

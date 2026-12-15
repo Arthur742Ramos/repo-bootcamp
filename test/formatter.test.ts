@@ -7,6 +7,7 @@ import {
   markdownToHtml,
   convertToHtml,
   convertToPdf,
+  formatDocName,
   formatFileName,
   formatContent,
   wrapHtmlPage,
@@ -682,4 +683,44 @@ describe("applyOutputFormat document navigation", () => {
     expect(applyOutputFormat(docs, "markdown")).toBe(docs);
     expect(applyOutputFormat(docs, "html")[1]).toBe(docs[1]);
   });
+
+  it.each(["html", "pdf"] as const)(
+    "preserves coding-agent context files as Markdown in %s output",
+    (format) => {
+      const agentsContent = "# AGENTS.md\n\n- Run `npm test` before submitting.";
+      const copilotContent = "# Copilot Instructions\n\n- Keep diffs focused.";
+      const docs = applyOutputFormat(
+        [
+          {
+            name: "BOOTCAMP.md",
+            content:
+              "# Bootcamp\n\nRead [setup](./ONBOARDING.md), [agents](./AGENTS.md), and [copilot](./copilot-instructions.md).",
+          },
+          { name: "ONBOARDING.md", content: "# Onboarding" },
+          { name: "AGENTS.md", content: agentsContent },
+          { name: "copilot-instructions.md", content: copilotContent },
+        ],
+        format
+      );
+
+      expect(docs.map((doc) => doc.name)).toEqual([
+        "BOOTCAMP.html",
+        "ONBOARDING.html",
+        "AGENTS.md",
+        "copilot-instructions.md",
+      ]);
+      expect(docs[0].content).toContain('<a href="./ONBOARDING.html">setup</a>');
+      expect(docs[0].content).toContain('<a href="./AGENTS.md">agents</a>');
+      expect(docs[0].content).toContain('<a href="./copilot-instructions.md">copilot</a>');
+      expect(docs[2]).toEqual({ name: "AGENTS.md", content: agentsContent });
+      expect(docs[3]).toEqual({ name: "copilot-instructions.md", content: copilotContent });
+
+      expect(formatFileName("AGENTS.md", format)).toBe("AGENTS.md");
+      expect(formatDocName("AGENTS.md", format)).toBe("AGENTS.md");
+      expect(formatContent(agentsContent, "AGENTS.md", format)).toBe(agentsContent);
+      expect(formatFileName("copilot-instructions.md", format)).toBe("copilot-instructions.md");
+      expect(formatDocName("copilot-instructions.md", format)).toBe("copilot-instructions.md");
+      expect(formatContent(copilotContent, "copilot-instructions.md", format)).toBe(copilotContent);
+    }
+  );
 });

@@ -224,7 +224,7 @@ describe("cloneRepo hardening", () => {
     expect(cloneCalls[0]).not.toContain("file:///tmp/source-repo.git");
   });
 
-  it("supports opt-in allowAuth with SSH cloneUrl and token auth headers without leaking tokens in URLs", async () => {
+  it("supports opt-in allowAuth via host-scoped env config without leaking credentials to argv or foreign hosts", async () => {
     const capturedCalls: Array<{ args: string[]; env: Record<string, string | undefined> }> = [];
     mockExecFile.mockImplementation(
       (_cmd: unknown, args: unknown, optsOrCb: unknown, maybeCb?: unknown) => {
@@ -238,41 +238,137 @@ describe("cloneRepo hardening", () => {
       }
     );
 
-    const prevToken = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = "ghp_secret_test_token";
+    const fixedEnvKeys = [
+      "GITHUB_TOKEN",
+      "GH_TOKEN",
+      "GH_ENTERPRISE_TOKEN",
+      "GITHUB_ENTERPRISE_TOKEN",
+      "GITLAB_TOKEN",
+      "GITLAB_HOST",
+      "AZURE_DEVOPS_EXT_GIT_PAT",
+      "SYSTEM_ACCESSTOKEN",
+      "GIT_CONFIG_COUNT",
+      "GIT_CONFIG_KEY_0",
+      "GIT_CONFIG_VALUE_0",
+      "GIT_CONFIG_KEY_1",
+      "GIT_CONFIG_VALUE_1",
+    ];
+    const ambientGitConfigKeys = Object.keys(process.env).filter((key) =>
+      key.startsWith("GIT_CONFIG_")
+    );
+    const envKeys = Array.from(new Set([...fixedEnvKeys, ...ambientGitConfigKeys]));
+    const savedEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+    for (const key of envKeys) delete process.env[key];
+
     try {
+      process.env.GITHUB_TOKEN = "ghp_secret_test_token";
+      process.env.GITLAB_TOKEN = "glpat_secret_test_token";
+      process.env.AZURE_DEVOPS_EXT_GIT_PAT = "ado_secret_test_pat";
+      process.env.GIT_CONFIG_COUNT = "1";
+      process.env.GIT_CONFIG_KEY_0 = "core.longpaths";
+      process.env.GIT_CONFIG_VALUE_0 = "true";
+
+      // 0: SSH clone preserves SSH URL, uses operator config, and does not inject HTTP headers.
       const sshInfo = parseGitHubUrl("git@git.corp.example:acme/private-repo.git", {
         customHosts: parseHostProviderSpecs(["git.corp.example=github"]),
       });
       await cloneRepo(sshInfo, targetDir, undefined, false, { allowAuth: true });
       expect(capturedCalls[0].args).toContain("git@git.corp.example:acme/private-repo.git");
       expect(capturedCalls[0].env.GIT_CONFIG_GLOBAL).toBeUndefined();
+      expect(capturedCalls[0].env.GIT_CONFIG_COUNT).toBe("1");
       expect(capturedCalls[0].env.GIT_TERMINAL_PROMPT).toBe("0");
 
-      const httpsInfo = parseGitHubUrl("https://git.corp.example/acme/private-repo", {
-        customHosts: { "git.corp.example": "github" },
-      });
-      await cloneRepo(httpsInfo, targetDir, undefined, false, { allowAuth: true });
-      const headerArg = capturedCalls[1].args.find((a) => a.startsWith("http.extraheader="));
-      expect(headerArg).toContain("Authorization: Basic ");
+      // 1: Canonical github.com injects GITHUB_TOKEN via GIT_CONFIG_* env, preserving existing entries, never in argv.
+      const githubInfo = parseGitHubUrl("https://github.com/acme/private-repo");
+      await cloneRepo(githubInfo, targetDir, undefined, false, { allowAuth: true });
+      const ghExpected = `Authorization: Basic ${Buffer.from("x-access-token:ghp_secret_test_token", "utf8").toString("base64")}`;
+      expect(capturedCalls[1].args.join(" ")).not.toContain("extraheader");
       expect(capturedCalls[1].args.join(" ")).not.toContain("ghp_secret_test_token");
+      expect(capturedCalls[1].args.join(" ")).not.toContain(
+        Buffer.from("x-access-token:ghp_secret_test_token", "utf8").toString("base64")
+      );
+      expect(capturedCalls[1].env.GIT_CONFIG_COUNT).toBe("2");
+      expect(capturedCalls[1].env.GIT_CONFIG_KEY_0).toBe("core.longpaths");
+      expect(capturedCalls[1].env.GIT_CONFIG_VALUE_0).toBe("true");
+      expect(capturedCalls[1].env.GIT_CONFIG_KEY_1).toBe("http.https://github.com/.extraheader");
+      expect(capturedCalls[1].env.GIT_CONFIG_VALUE_1).toBe(ghExpected);
       expect(capturedCalls[1].env.GIT_CONFIG_GLOBAL).toBeUndefined();
 
-      const adoInfo = parseGitHubUrl("https://dev.azure.com/fabrikam/Northwind/_git/inventory");
+      // 2: Custom GitHub host does NOT receive github.com GITHUB_TOKEN when no enterprise token is set.
+      const ghesInfo = parseGitHubUrl("https://git.corp.example/acme/private-repo", {
+        customHosts: { "git.corp.example": "github" },
+      });
+      await cloneRepo(ghesInfo, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[2].args.join(" ")).not.toContain("extraheader");
+      expect(capturedCalls[2].env.GIT_CONFIG_COUNT).toBe("1");
+      expect(capturedCalls[2].env.GIT_CONFIG_KEY_1).toBeUndefined();
+
+      // 3: Custom GitHub host uses GH_ENTERPRISE_TOKEN when configured, scoped to its host.
+      process.env.GH_ENTERPRISE_TOKEN = "ghe_enterprise_token";
+      await cloneRepo(ghesInfo, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[3].env.GIT_CONFIG_COUNT).toBe("2");
+      expect(capturedCalls[3].env.GIT_CONFIG_KEY_1).toBe(
+        "http.https://git.corp.example/.extraheader"
+      );
+      expect(capturedCalls[3].env.GIT_CONFIG_VALUE_1).toBe(
+        `Authorization: Basic ${Buffer.from("x-access-token:ghe_enterprise_token", "utf8").toString("base64")}`
+      );
+
+      // 4 & 5: Custom GitLab host only receives GITLAB_TOKEN when matching GITLAB_HOST.
+      const customGitLab = parseGitHubUrl("https://gitlab.corp.example/team/repo", {
+        customHosts: { "gitlab.corp.example": "gitlab" },
+      });
+      await cloneRepo(customGitLab, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[4].env.GIT_CONFIG_COUNT).toBe("1");
+      expect(capturedCalls[4].env.GIT_CONFIG_KEY_1).toBeUndefined();
+
+      process.env.GITLAB_HOST = "https://gitlab.corp.example/";
+      await cloneRepo(customGitLab, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[5].env.GIT_CONFIG_COUNT).toBe("2");
+      expect(capturedCalls[5].env.GIT_CONFIG_KEY_1).toBe(
+        "http.https://gitlab.corp.example/.extraheader"
+      );
+      expect(capturedCalls[5].env.GIT_CONFIG_VALUE_1).toBe(
+        `Authorization: Basic ${Buffer.from("oauth2:glpat_secret_test_token", "utf8").toString("base64")}`
+      );
+
+      // 6 & 7: Azure DevOps token is scoped to dev.azure.com, and spaced project/repo names keep encoded URLs.
+      const adoInfo = parseGitHubUrl(
+        "https://dev.azure.com/fabrikam/My%20Project/_git/My%20Inventory"
+      );
       expect(adoInfo).toMatchObject({
-        owner: "fabrikam/Northwind",
-        repo: "inventory",
+        owner: "fabrikam/My Project",
+        repo: "My Inventory",
+        fullName: "fabrikam/My Project/My Inventory",
+        url: "https://dev.azure.com/fabrikam/My%20Project/_git/My%20Inventory",
         provider: "azure-devops",
         host: "dev.azure.com",
       });
       await cloneRepo(adoInfo, targetDir);
-      expect(capturedCalls[2].args).toContain(
-        "https://dev.azure.com/fabrikam/Northwind/_git/inventory"
+      expect(capturedCalls[6].args).toContain(
+        "https://dev.azure.com/fabrikam/My%20Project/_git/My%20Inventory"
       );
-      expect(capturedCalls[2].env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+      expect(capturedCalls[6].env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+      expect(capturedCalls[6].env.GIT_CONFIG_KEY_1).toBeUndefined();
+
+      await cloneRepo(adoInfo, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[7].env.GIT_CONFIG_KEY_1).toBe("http.https://dev.azure.com/.extraheader");
+      expect(capturedCalls[7].env.GIT_CONFIG_VALUE_1).toBe(
+        `Authorization: Basic ${Buffer.from(":ado_secret_test_pat", "utf8").toString("base64")}`
+      );
+
+      // 8: Custom Azure DevOps host does not receive dev.azure.com PAT.
+      const customAdo = parseGitHubUrl("https://ado.corp.example/fabrikam/Northwind/_git/app", {
+        customHosts: { "ado.corp.example": "azure-devops" },
+      });
+      await cloneRepo(customAdo, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[8].env.GIT_CONFIG_COUNT).toBe("1");
+      expect(capturedCalls[8].env.GIT_CONFIG_KEY_1).toBeUndefined();
     } finally {
-      if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
-      else process.env.GITHUB_TOKEN = prevToken;
+      for (const key of envKeys) {
+        if (savedEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = savedEnv[key];
+      }
     }
   });
 });

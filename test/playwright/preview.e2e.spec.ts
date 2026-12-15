@@ -249,3 +249,43 @@ test("renders Mermaid diagrams as CSP-safe inline SVG with source disclosure", a
   await figure.locator("details.mermaid-source summary").click();
   await expect(figure.locator("details.mermaid-source pre")).toContainText("graph TD");
 });
+
+test("renders subgraph dependency edges without phantom subgraph nodes", async ({ page }) => {
+  const source = [
+    "# Dependencies",
+    "",
+    "```mermaid",
+    "graph TD",
+    '  subgraph "my-app"',
+    '    APP[("my-app")]',
+    "  end",
+    '  subgraph DependencyCategories["Dependency Categories"]',
+    "    direction TB",
+    '    subgraph Framework["Framework"]',
+    "      direction TB",
+    '      express["express"]',
+    "    end",
+    '    subgraph Testing["Testing"]',
+    "      direction TB",
+    '      vitest["vitest"]',
+    "    end",
+    "    Framework ~~~ Testing",
+    "  end",
+    "  APP --> DependencyCategories",
+    "```",
+  ].join("\n");
+  await page.route("**/files/**", (route) =>
+    route.fulfill({ json: { content: source, html: markdownToHtml(source) } })
+  );
+  await page.evaluate("viewFile('DEPENDENCIES.md')");
+  const svg = page.locator("#renderedContent svg.mermaid-svg");
+  await expect(svg).toBeVisible();
+  await expect(svg.locator("g.mermaid-node")).toHaveCount(3);
+  await expect(svg.locator("g.mermaid-node text")).toHaveText(["my-app", "express", "vitest"]);
+  await expect(svg.locator("path.mermaid-edge")).toHaveCount(1);
+
+  const [appY, expressY] = await svg
+    .locator("g.mermaid-node rect")
+    .evaluateAll((rects) => rects.slice(0, 2).map((rect) => Number(rect.getAttribute("y"))));
+  expect(expressY).toBeGreaterThan(appY);
+});

@@ -133,11 +133,15 @@ export function parseMermaidFlowchart(lines: string[]): ParsedFlowchart | null {
   const direction = header[1].toUpperCase() as FlowDirection;
 
   const nodeMap = new Map<string, FlowNode>();
+  const explicitNodeIds = new Set<string>();
   const edges: FlowEdge[] = [];
   const subgraphs: FlowSubgraph[] = [];
   const subgraphStack: string[] = [];
 
   const ensureNode = (tok: ParsedNodeToken): string => {
+    if (tok.label !== undefined || tok.shape !== undefined) {
+      explicitNodeIds.add(tok.id);
+    }
     const existing = nodeMap.get(tok.id);
     const currentSubgraph = subgraphStack[subgraphStack.length - 1];
     if (existing) {
@@ -167,9 +171,12 @@ export function parseMermaidFlowchart(lines: string[]): ParsedFlowchart | null {
     if (sgMatch) {
       const rest = sgMatch[1].trim();
       const idWithLabel = /^([A-Za-z0-9_.-]+)\s*\[(.+)\]$/.exec(rest);
+      const bareId = /^([A-Za-z0-9_.-]+)$/.exec(rest);
       const id = idWithLabel
         ? idWithLabel[1]
-        : `sg_${subgraphs.length}_${rest.replace(/[^A-Za-z0-9_]/g, "_")}`;
+        : bareId
+          ? bareId[1]
+          : `sg_${subgraphs.length}_${rest.replace(/[^A-Za-z0-9_]/g, "_")}`;
       const label = idWithLabel ? decodeMermaidLabel(idWithLabel[2]) : decodeMermaidLabel(rest);
       const parent = subgraphStack[subgraphStack.length - 1];
       subgraphs.push({ id, label, ...(parent ? { parent } : {}) });
@@ -225,11 +232,15 @@ export function parseMermaidFlowchart(lines: string[]): ParsedFlowchart | null {
     }
   }
 
-  if (nodeMap.size === 0) return null;
+  const subgraphIds = new Set(subgraphs.map((sg) => sg.id));
+  const nodes = [...nodeMap.values()].filter(
+    (node) => !subgraphIds.has(node.id) || explicitNodeIds.has(node.id)
+  );
+  if (nodes.length === 0) return null;
   return {
     kind: "flowchart",
     direction,
-    nodes: [...nodeMap.values()],
+    nodes,
     edges,
     subgraphs,
   };
@@ -342,20 +353,29 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
   const horizontal = diagram.direction === "LR" || diagram.direction === "RL";
   const reverse = diagram.direction === "RL" || diagram.direction === "BT";
 
+  const nodeIds = new Set(diagram.nodes.map((n) => n.id));
   const sgFirstNode = new Map<string, string>();
   for (const node of diagram.nodes) {
     if (node.subgraph && !sgFirstNode.has(node.subgraph)) {
       sgFirstNode.set(node.subgraph, node.id);
     }
   }
-  const resolveEndpoint = (id: string): string => {
-    if (diagram.nodes.some((n) => n.id === id)) return id;
-    const direct = sgFirstNode.get(id);
+  const resolveSubgraphNode = (sgId: string, visited = new Set<string>()): string | undefined => {
+    if (visited.has(sgId)) return undefined;
+    visited.add(sgId);
+    const direct = sgFirstNode.get(sgId);
     if (direct) return direct;
     for (const sg of diagram.subgraphs) {
-      if (sg.parent === id && sgFirstNode.has(sg.id)) return sgFirstNode.get(sg.id)!;
+      if (sg.parent === sgId) {
+        const nested = resolveSubgraphNode(sg.id, visited);
+        if (nested) return nested;
+      }
     }
-    return id;
+    return undefined;
+  };
+  const resolveEndpoint = (id: string): string => {
+    if (nodeIds.has(id)) return id;
+    return resolveSubgraphNode(id) ?? id;
   };
 
   const inDegree = new Map<string, number>();

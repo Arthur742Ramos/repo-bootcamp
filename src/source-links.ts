@@ -87,10 +87,18 @@ export function buildBlobUrl(repoInfo: RepoInfo | undefined, filePath: string): 
     case "bitbucket":
       return `${base}/src/${ref}/${encoded}`;
     case "azure-devops": {
-      const versionPrefix = repoInfo.branch === "HEAD" && repoInfo.commitSha ? "GC" : "GB";
+      if (!repoInfo.url || !isWellFormedSourceText(repoInfo.url)) return null;
+      const versionPrefix =
+        repoInfo.commitSha && (repoInfo.branch === "HEAD" || sourceRef === repoInfo.commitSha)
+          ? "GC"
+          : "GB";
       const fileParam = `%2F${segments.map(encodeSegment).join("%2F")}`;
       const versionParam = `${versionPrefix}${sourceRef.split("/").map(encodeSegment).join("%2F")}`;
-      return `${repoInfo.url}?path=${fileParam}&version=${versionParam}`;
+      const adoBase = repoInfo.url.replace(
+        /[!'()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+      );
+      return `${adoBase}?path=${fileParam}&version=${versionParam}`;
     }
     default:
       return `${base}/blob/${ref}/${encoded}`;

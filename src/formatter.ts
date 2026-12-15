@@ -608,14 +608,24 @@ export function getFileExtension(format: OutputFormat): string {
 }
 
 /**
+ * Coding-agent context files must remain Markdown regardless of presentation format
+ * so agents can consume them directly as repository instructions.
+ */
+const PRESERVED_MARKDOWN_FILES = new Set(["AGENTS.md", "copilot-instructions.md"]);
+
+function isPreservedMarkdownFile(name: string): boolean {
+  return PRESERVED_MARKDOWN_FILES.has(posix.basename(name));
+}
+
+/**
  * Replace the original file extension with the format-appropriate one.
  * For markdown format, returns the name unchanged.
  */
 export function formatFileName(originalName: string, format: OutputFormat): string {
   if (format === "markdown") return originalName;
 
-  // Don't convert non-markdown files (JSON, mermaid)
-  if (!originalName.endsWith(".md")) {
+  // Don't convert non-markdown files (JSON, mermaid) or agent instruction files
+  if (!originalName.endsWith(".md") || isPreservedMarkdownFile(originalName)) {
     return originalName;
   }
 
@@ -625,13 +635,13 @@ export function formatFileName(originalName: string, format: OutputFormat): stri
 
 /**
  * Convert document content based on the chosen format.
- * Non-markdown files (JSON, mermaid) are returned unchanged.
+ * Non-markdown files (JSON, mermaid) and agent instruction files are returned unchanged.
  */
 export function formatContent(content: string, originalName: string, format: OutputFormat): string {
   if (format === "markdown") return content;
 
-  // Don't convert non-markdown files
-  if (!originalName.endsWith(".md")) {
+  // Don't convert non-markdown files or agent instruction files
+  if (!originalName.endsWith(".md") || isPreservedMarkdownFile(originalName)) {
     return content;
   }
 
@@ -658,14 +668,14 @@ export function applyOutputFormat(
     new URL(name.split("/").map(encodeURIComponent).join("/"), "https://kit.invalid/");
   const convertedPaths = new Map(
     documents
-      .filter((doc) => doc.name.endsWith(".md"))
+      .filter((doc) => doc.name.endsWith(".md") && !isPreservedMarkdownFile(doc.name))
       .map((doc) => [
         documentUrl(doc.name).pathname,
         documentUrl(formatFileName(doc.name, format)).pathname,
       ])
   );
   return documents.map((doc) => {
-    if (!doc.name.endsWith(".md")) return doc;
+    if (!doc.name.endsWith(".md") || isPreservedMarkdownFile(doc.name)) return doc;
     return {
       name: formatFileName(doc.name, format),
       content: formatContent(doc.content, doc.name, format).replace(

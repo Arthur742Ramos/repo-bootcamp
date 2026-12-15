@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { analyzeDocumentation } from "../docs-analyzer.js";
 import { fixDocumentation } from "../docs-fixer.js";
 import { isLocalPath } from "../repo-resolver.js";
+import type { RepoProvider } from "../types.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 function reportUnavailableReadme(check?: boolean): number {
@@ -23,6 +24,7 @@ export async function runDocsCommand(
     branch?: string;
     subdir?: string;
     auth?: boolean;
+    customHosts?: Record<string, RepoProvider>;
     verbose?: boolean;
   }
 ) {

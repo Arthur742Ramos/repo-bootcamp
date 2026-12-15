@@ -7,6 +7,7 @@ type SetupOverrides = {
   scanRepositoryFilesError?: Error;
   cleanupRepositoryError?: Error;
   reuseAskCheckout?: boolean;
+  onAskRequest?: () => void;
 };
 
 async function setupRoutes(overrides: SetupOverrides = {}) {
@@ -119,6 +120,15 @@ async function setupRoutes(overrides: SetupOverrides = {}) {
     await import("../src/web/routes.js");
   const app = express();
   app.use(express.json());
+  if (overrides.onAskRequest) {
+    const onAskRequest = overrides.onAskRequest;
+    app.use((req, _res, next) => {
+      if (req.method === "POST" && req.path.endsWith("/ask")) {
+        onAskRequest();
+      }
+      next();
+    });
+  }
   registerRoutes(app, { reuseAskCheckout: overrides.reuseAskCheckout });
 
   return {
@@ -369,7 +379,7 @@ describe("web routes analysis lifecycle", () => {
     expect((await http.get(`/api/jobs/${jobId}`)).status).toBe(404);
   });
 
-  it("caches identical follow-up questions per job without re-cloning or calling quickAsk again", async () => {
+  it("caches exact trimmed follow-up questions while keeping case and internal whitespace distinct", async () => {
     const { app, mocks } = await setupRoutes();
     const http = request(await listenLoopback(app));
     const startResponse = await http
@@ -379,24 +389,43 @@ describe("web routes analysis lifecycle", () => {
     await waitForTerminalStatus(http, jobId);
 
     mocks.cloneRepository.mockClear();
-    mocks.quickAsk.mockResolvedValueOnce("Entry point is src/index.ts.");
+    mocks.quickAsk
+      .mockResolvedValueOnce("Answer for src/Foo.ts.")
+      .mockResolvedValueOnce("Answer for src/foo.ts.")
+      .mockResolvedValueOnce("Answer with double space.");
 
     const first = await http
       .post(`/api/jobs/${jobId}/ask`)
-      .send({ question: "Where is the entry point?" });
+      .send({ question: "Explain src/Foo.ts" });
     expect(first.status).toBe(200);
     expect(first.body.cached).toBeUndefined();
     expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
     expect(mocks.quickAsk).toHaveBeenCalledTimes(1);
 
-    const second = await http
+    const exactRepeat = await http
       .post(`/api/jobs/${jobId}/ask`)
-      .send({ question: "  where   is the entry point? " });
-    expect(second.status).toBe(200);
-    expect(second.body.cached).toBe(true);
-    expect(second.body.answer).toBe("Entry point is src/index.ts.");
+      .send({ question: "  Explain src/Foo.ts  " });
+    expect(exactRepeat.status).toBe(200);
+    expect(exactRepeat.body.cached).toBe(true);
+    expect(exactRepeat.body.answer).toBe("Answer for src/Foo.ts.");
     expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
     expect(mocks.quickAsk).toHaveBeenCalledTimes(1);
+
+    const differentCase = await http
+      .post(`/api/jobs/${jobId}/ask`)
+      .send({ question: "Explain src/foo.ts" });
+    expect(differentCase.status).toBe(200);
+    expect(differentCase.body.cached).toBeUndefined();
+    expect(differentCase.body.answer).toBe("Answer for src/foo.ts.");
+    expect(mocks.quickAsk).toHaveBeenCalledTimes(2);
+
+    const differentSpacing = await http
+      .post(`/api/jobs/${jobId}/ask`)
+      .send({ question: "Explain  src/Foo.ts" });
+    expect(differentSpacing.status).toBe(200);
+    expect(differentSpacing.body.cached).toBeUndefined();
+    expect(differentSpacing.body.answer).toBe("Answer with double space.");
+    expect(mocks.quickAsk).toHaveBeenCalledTimes(3);
   });
 
   it("reuses one follow-up checkout across distinct questions when reuseAskCheckout is enabled and cleans it on expiry", async () => {
@@ -421,6 +450,124 @@ describe("web routes analysis lifecycle", () => {
     expect(mocks.cleanupRepository).not.toHaveBeenCalled();
 
     await pruneExpiredJobs(Date.now() + 31 * 60 * 1000);
+    expect(mocks.cleanupRepository).toHaveBeenCalledWith("/tmp/mock-routes-repo");
+  });
+
+  it("shares one clone across concurrent first follow-up questions without leaking checkouts", async () => {
+    let askHits = 0;
+    let secondAskArrived!: () => void;
+    const secondAskArrivedPromise = new Promise<void>((resolve) => {
+      secondAskArrived = resolve;
+    });
+    const { app, mocks, pruneExpiredJobs } = await setupRoutes({
+      reuseAskCheckout: true,
+      onAskRequest: () => {
+        askHits++;
+        if (askHits === 2) secondAskArrived();
+      },
+    });
+    const http = request(await listenLoopback(app));
+    const startResponse = await http
+      .post("/api/analyze")
+      .send({ repoUrl: "https://github.com/owner/repo" });
+    const jobId = startResponse.body.jobId as string;
+    await waitForTerminalStatus(http, jobId);
+
+    mocks.cloneRepository.mockClear();
+    mocks.cleanupRepository.mockClear();
+
+    let cloneStarted!: () => void;
+    const cloneStartedPromise = new Promise<void>((resolve) => {
+      cloneStarted = resolve;
+    });
+    let releaseClone!: (repoPath: string) => void;
+    const cloneGate = new Promise<string>((resolve) => {
+      releaseClone = resolve;
+    });
+    mocks.cloneRepository.mockImplementation(async () => {
+      cloneStarted();
+      return cloneGate;
+    });
+    mocks.quickAsk.mockImplementation(async (_path, _info, _scan, question: string) => {
+      return `Answered: ${question}`;
+    });
+
+    const req1 = Promise.resolve(
+      http.post(`/api/jobs/${jobId}/ask`).send({ question: "Concurrent one?" })
+    );
+    await cloneStartedPromise;
+    const req2 = Promise.resolve(
+      http.post(`/api/jobs/${jobId}/ask`).send({ question: "Concurrent two?" })
+    );
+    await secondAskArrivedPromise;
+    // Allow Express rate-limit middleware to hand req2 into the /ask handler
+    // while cloneGate is still pending so both requests overlap on init.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
+
+    releaseClone("/tmp/mock-shared-checkout");
+
+    const [res1, res2] = await Promise.all([req1, req2]);
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(res1.body.answer).toBe("Answered: Concurrent one?");
+    expect(res2.body.answer).toBe("Answered: Concurrent two?");
+    expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
+    expect(mocks.cleanupRepository).not.toHaveBeenCalled();
+
+    await pruneExpiredJobs(Date.now() + 31 * 60 * 1000);
+    expect(mocks.cleanupRepository).toHaveBeenCalledTimes(1);
+    expect(mocks.cleanupRepository).toHaveBeenCalledWith("/tmp/mock-shared-checkout");
+  });
+
+  it("defers shared checkout cleanup on job expiry until all active follow-up requests finish", async () => {
+    const { app, mocks, pruneExpiredJobs } = await setupRoutes({ reuseAskCheckout: true });
+    const http = request(await listenLoopback(app));
+    const startResponse = await http
+      .post("/api/analyze")
+      .send({ repoUrl: "https://github.com/owner/repo" });
+    const jobId = startResponse.body.jobId as string;
+    await waitForTerminalStatus(http, jobId);
+
+    mocks.cloneRepository.mockClear();
+    mocks.cleanupRepository.mockClear();
+
+    const resolvers: Array<(answer: string) => void> = [];
+    let bothInQuickAsk!: () => void;
+    const bothInQuickAskPromise = new Promise<void>((resolve) => {
+      bothInQuickAsk = resolve;
+    });
+    mocks.quickAsk.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolvers.push(resolve);
+          if (resolvers.length === 2) bothInQuickAsk();
+        })
+    );
+
+    const req1 = Promise.resolve(
+      http.post(`/api/jobs/${jobId}/ask`).send({ question: "In-flight one?" })
+    );
+    const req2 = Promise.resolve(
+      http.post(`/api/jobs/${jobId}/ask`).send({ question: "In-flight two?" })
+    );
+    await bothInQuickAskPromise;
+
+    await pruneExpiredJobs(Date.now() + 31 * 60 * 1000);
+    expect((await http.get(`/api/jobs/${jobId}`)).status).toBe(404);
+    expect(mocks.cleanupRepository).not.toHaveBeenCalled();
+
+    resolvers[0]("First done.");
+    const res1 = await req1;
+    expect(res1.status).toBe(200);
+    expect(res1.body.answer).toBe("First done.");
+    expect(mocks.cleanupRepository).not.toHaveBeenCalled();
+
+    resolvers[1]("Second done.");
+    const res2 = await req2;
+    expect(res2.status).toBe(200);
+    expect(res2.body.answer).toBe("Second done.");
+    expect(mocks.cleanupRepository).toHaveBeenCalledTimes(1);
     expect(mocks.cleanupRepository).toHaveBeenCalledWith("/tmp/mock-routes-repo");
   });
 });

@@ -218,6 +218,63 @@ describe(".NET and Java dependency extraction", () => {
     ]);
   });
 
+  it("excludes Maven build and reporting plugin dependencies while preserving project and profile dependencies", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-maven-plugins-"));
+    dirs.push(dir);
+    await writeFile(
+      join(dir, "pom.xml"),
+      `<project>
+        <properties>
+          <build.version>1.0.0</build.version>
+          <slf4j.version>2.0.16</slf4j.version>
+        </properties>
+        <dependencies>
+          <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>\${slf4j.version}</version></dependency>
+        </dependencies>
+        <build>
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-checkstyle-plugin</artifactId>
+              <version>3.6.0</version>
+              <dependencies>
+                <dependency><groupId>com.puppycrawl.tools</groupId><artifactId>checkstyle</artifactId><version>10.18.2</version></dependency>
+              </dependencies>
+            </plugin>
+          </plugins>
+        </build>
+        <reporting>
+          <plugins>
+            <plugin>
+              <groupId>org.apache.maven.plugins</groupId>
+              <artifactId>maven-jxr-plugin</artifactId>
+              <dependencies>
+                <dependency><groupId>org.example</groupId><artifactId>report-helper</artifactId><version>1.0.0</version></dependency>
+              </dependencies>
+            </plugin>
+          </plugins>
+        </reporting>
+        <profiles>
+          <profile>
+            <id>postgres</id>
+            <dependencies>
+              <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.4</version></dependency>
+            </dependencies>
+          </profile>
+        </profiles>
+      </project>`,
+      "utf8"
+    );
+    const deps = await extractDependencies(dir);
+    expect(deps).not.toBeNull();
+    expect(deps!.packageManager).toBe("maven");
+    expect(deps!.runtime).toEqual([
+      { name: "org.slf4j:slf4j-api", version: "2.0.16", type: "runtime" },
+      { name: "org.postgresql:postgresql", version: "42.7.4", type: "runtime" },
+    ]);
+    expect(deps!.dev).toEqual([]);
+  });
+
   it("extracts Gradle build.gradle.kts string and map dependencies while ignoring comments", async () => {
     const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-gradle-"));
     dirs.push(dir);

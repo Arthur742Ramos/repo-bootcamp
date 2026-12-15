@@ -5,6 +5,7 @@ import { promisify } from "util";
 import chalk from "chalk";
 
 import { scanRepositoryFiles } from "../services/clone-service.js";
+import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
@@ -19,6 +20,8 @@ export interface OwnersCommandOptions {
   exclude?: string[];
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the ownership map as JSON for machine consumption. */
   json?: boolean;
   /** Maximum files to scan. Defaults to 500. */

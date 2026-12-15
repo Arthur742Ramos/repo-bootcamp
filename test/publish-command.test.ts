@@ -453,11 +453,21 @@ describe("publish command", () => {
       "docs/onboarding/BOOTCAMP.md",
     ]);
 
-    for (const unsafe of ["../outside", "/abs/path", ".git/hooks", "docs/../../escape"]) {
+    const beforeUnsafe = gitState(repo);
+    for (const unsafe of [
+      "../outside",
+      "/abs/path",
+      ".git/hooks",
+      ".GIT/hooks",
+      ".Git",
+      "docs/.GiT/sub",
+      "docs/../../escape",
+    ]) {
       await expect(
         runPublishCommand(repo, kit, { apply: true, dest: unsafe, branch: "bootcamp/bad-dest" })
       ).rejects.toThrow("Invalid publish destination");
     }
+    expect(gitState(repo)).toEqual(beforeUnsafe);
 
     const { repo: symlinkRepo, kit: symlinkKit } = await createGitRepo();
     const outside = await mkdtemp(join(tmpdir(), "bootcamp-publish-outside-"));

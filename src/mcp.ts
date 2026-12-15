@@ -6,7 +6,7 @@
  * (Copilot, VS Code, Claude Code, etc.) can query onboarding context directly.
  */
 
-import { stat } from "fs/promises";
+import { realpath, stat } from "fs/promises";
 import { createInterface } from "readline";
 import type { Readable, Writable } from "stream";
 import pkg from "../package.json" with { type: "json" };
@@ -52,13 +52,6 @@ export interface McpToolDefinition {
   annotations: {
     readOnlyHint: true;
   };
-}
-
-interface JsonRpcRequest {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
 }
 
 interface JsonRpcResponse {
@@ -224,12 +217,34 @@ async function resolveTargetRepo(
   defaultRepo?: string
 ): Promise<{ repoRoot: string; repoInfo: RepoInfo }> {
   const rawPath = asString(args.path) ?? defaultRepo ?? process.cwd();
-  const repoRoot = resolveLocalPath(rawPath);
-  if (defaultRepo) {
-    const allowedRoot = resolveLocalPath(defaultRepo);
-    if (repoRoot !== allowedRoot && !isPathInsideDir(allowedRoot, repoRoot)) {
-      throw new Error(`Path ${JSON.stringify(rawPath)} is outside the configured --repo root.`);
+  const requestedRoot = resolveLocalPath(rawPath);
+  const allowedRoot = defaultRepo ? resolveLocalPath(defaultRepo) : undefined;
+  const realAllowedRoot = allowedRoot ? await realpath(allowedRoot) : undefined;
+  let repoRoot: string;
+  try {
+    repoRoot =
+      requestedRoot === allowedRoot && realAllowedRoot
+        ? realAllowedRoot
+        : await realpath(requestedRoot);
+  } catch (error: unknown) {
+    if (
+      allowedRoot &&
+      realAllowedRoot &&
+      !isPathInsideDir(allowedRoot, requestedRoot) &&
+      !isPathInsideDir(realAllowedRoot, requestedRoot)
+    ) {
+      throw new Error(`Path ${JSON.stringify(rawPath)} is outside the configured --repo root.`, {
+        cause: error,
+      });
     }
+    throw error;
+  }
+  if (
+    realAllowedRoot &&
+    repoRoot !== realAllowedRoot &&
+    !isPathInsideDir(realAllowedRoot, repoRoot)
+  ) {
+    throw new Error(`Path ${JSON.stringify(rawPath)} is outside the configured --repo root.`);
   }
   const info = await stat(repoRoot);
   if (!info.isDirectory()) {
@@ -262,6 +277,7 @@ async function executeMcpTool(
   const {
     scanRoot,
     subdir: normalizedSubdir,
+    exclude: normalizedExclude,
     scanOpts,
   } = await resolveCommandScanScope(repoRoot, {
     subdir,
@@ -451,9 +467,12 @@ async function executeMcpTool(
 
     case "repo_facts": {
       const scan = await scanRepositoryFiles(repoRoot, maxFiles, scanOpts);
-      const cached = repoInfo.commitSha
-        ? await readCache(repoInfo.fullName, repoInfo.commitSha)
-        : null;
+      const isUnscoped =
+        !normalizedSubdir && (!normalizedExclude || normalizedExclude.length === 0);
+      const cached =
+        repoInfo.commitSha && isUnscoped
+          ? await readCache(repoInfo.fullName, repoInfo.commitSha)
+          : null;
       const facts = cached ?? buildDeterministicRepoFacts(repoInfo, scan);
       const includeAgents = rawArgs.includeAgentInstructions === true;
       return {
@@ -471,17 +490,50 @@ async function executeMcpTool(
   }
 }
 
+function parseRequestId(
+  value: unknown
+): { valid: true; id: string | number | null; isNotification: boolean } | { valid: false } {
+  if (value === undefined) {
+    return { valid: true, id: null, isNotification: true };
+  }
+  if (
+    value === null ||
+    typeof value === "string" ||
+    (typeof value === "number" && Number.isFinite(value))
+  ) {
+    return { valid: true, id: value, isNotification: false };
+  }
+  return { valid: false };
+}
+
 /**
  * Handle one parsed JSON-RPC 2.0 MCP message and return a response, or null for notifications.
  */
 export async function handleMcpMessage(
-  request: JsonRpcRequest,
+  request: unknown,
   options: McpServerOptions = {}
 ): Promise<JsonRpcResponse | null> {
-  const isNotification = request.id === undefined;
-  const id = request.id ?? null;
+  if (typeof request !== "object" || request === null || Array.isArray(request)) {
+    return {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+    };
+  }
 
-  if (request.jsonrpc !== "2.0" || typeof request.method !== "string") {
+  const req = request as Record<string, unknown>;
+  const parsedId = parseRequestId(req.id);
+  if (!parsedId.valid) {
+    return {
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+    };
+  }
+
+  const { id, isNotification } = parsedId;
+
+  if (req.jsonrpc !== "2.0" || typeof req.method !== "string") {
     return {
       jsonrpc: "2.0",
       id,
@@ -489,9 +541,9 @@ export async function handleMcpMessage(
     };
   }
 
-  const params = asRecord(request.params);
+  const params = asRecord(req.params);
 
-  switch (request.method) {
+  switch (req.method) {
     case "initialize": {
       const protocolVersion = asString(params.protocolVersion) ?? DEFAULT_PROTOCOL_VERSION;
       return {
@@ -567,7 +619,7 @@ export async function handleMcpMessage(
       return {
         jsonrpc: "2.0",
         id,
-        error: { code: -32601, message: `Method not found: ${request.method}` },
+        error: { code: -32601, message: `Method not found: ${req.method}` },
       };
   }
 }
@@ -589,9 +641,9 @@ export async function startMcpServer(options: McpServerOptions = {}): Promise<vo
   for await (const rawLine of rl) {
     const line = rawLine.trim();
     if (!line) continue;
-    let parsed: JsonRpcRequest;
+    let parsed: unknown;
     try {
-      parsed = JSON.parse(line) as JsonRpcRequest;
+      parsed = JSON.parse(line);
     } catch {
       writeResponse({
         jsonrpc: "2.0",

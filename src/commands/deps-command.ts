@@ -6,6 +6,7 @@ import {
   type Dependency,
   type DependencyAnalysis,
 } from "../deps.js";
+import type { RepoProvider } from "../types.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp deps` command. */
@@ -15,6 +16,8 @@ export interface DepsCommandOptions {
   subdir?: string;
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the dependency analysis as JSON for machine consumption. */
   json?: boolean;
   /** Print the Mermaid dependency graph instead of the human-readable report. */

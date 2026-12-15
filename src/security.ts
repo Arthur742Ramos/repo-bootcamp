@@ -71,10 +71,16 @@ export interface SecurityAnalysis {
   hasSqlInjectionPrevention: boolean;
   /**
    * Number of source files actually read and scanned for patterns, capped at
-   * MAX_SECURITY_SCAN_FILES. `0` means nothing scannable was found, so a clean
-   * result is a coverage gap rather than evidence of a secure codebase.
+   * `maxSourceFiles` (default `MAX_SECURITY_SCAN_FILES`). `0` means nothing
+   * scannable was found, so a clean result is a coverage gap rather than
+   * evidence of a secure codebase.
    */
   sourceFilesScanned?: number;
+  /**
+   * True when eligible source files were skipped (for example because the
+   * `maxSourceFiles` cap was hit or a source file could not be read).
+   */
+  sourceFilesTruncated?: boolean;
   /**
    * Whether the project serves HTTP itself. `true` when a server framework is a
    * runtime dependency or first-party code starts a server; `false` when manifests
@@ -82,6 +88,18 @@ export interface SecurityAnalysis {
    * Header, rate-limiting and validation advice only applies when this is not `false`.
    */
   servesHttp?: boolean;
+}
+
+/**
+ * Options controlling security pattern scanning
+ */
+export interface AnalyzeSecurityOptions {
+  /**
+   * Maximum number of eligible source files to scan for patterns.
+   * Defaults to 50 for fast sampling; pass `Infinity` for exhaustive analysis
+   * (such as SARIF export).
+   */
+  maxSourceFiles?: number;
 }
 
 import securityPackagesJson from "./data/security-packages.json" with { type: "json" };
@@ -181,7 +199,8 @@ function isNonProductionPath(path: string): boolean {
 export async function analyzeSecurityPatterns(
   repoPath: string,
   files: FileInfo[],
-  packageJson?: Record<string, unknown>
+  packageJson?: Record<string, unknown>,
+  options?: AnalyzeSecurityOptions
 ): Promise<SecurityAnalysis> {
   const analysis: SecurityAnalysis = {
     score: 100,
@@ -310,11 +329,20 @@ export async function analyzeSecurityPatterns(
 
   const authPatternMap = new Map<string, AuthPattern>();
 
+  const rawMax = options?.maxSourceFiles;
+  const maxScanFiles =
+    rawMax === Infinity
+      ? sourceFiles.length
+      : typeof rawMax === "number" && Number.isFinite(rawMax) && rawMax >= 0
+        ? Math.floor(rawMax)
+        : MAX_SECURITY_SCAN_FILES;
+  const scanLimit = Math.min(sourceFiles.length, maxScanFiles);
+
   // Read all source files in parallel batches for performance
   const BATCH_SIZE = 10;
   let sourceFilesScanned = 0;
-  for (let i = 0; i < sourceFiles.length && i < MAX_SECURITY_SCAN_FILES; i += BATCH_SIZE) {
-    const batch = sourceFiles.slice(i, Math.min(i + BATCH_SIZE, MAX_SECURITY_SCAN_FILES));
+  for (let i = 0; i < scanLimit; i += BATCH_SIZE) {
+    const batch = sourceFiles.slice(i, Math.min(i + BATCH_SIZE, scanLimit));
     const contents = await Promise.all(
       batch.map(async (file) => {
         try {
@@ -394,6 +422,9 @@ export async function analyzeSecurityPatterns(
 
   analysis.authPatterns = Array.from(authPatternMap.values());
   analysis.sourceFilesScanned = sourceFilesScanned;
+  if (sourceFilesScanned < sourceFiles.length) {
+    analysis.sourceFilesTruncated = true;
+  }
   if (serverEvidence) analysis.servesHttp = true;
   else if (manifestRead) analysis.servesHttp = false;
 

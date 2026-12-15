@@ -110,6 +110,53 @@ function buildHostRegistry(
   return merged;
 }
 
+function isValidAzureDevOpsName(segment: string): boolean {
+  if (!segment || segment === "." || segment === ".." || segment !== segment.trim()) {
+    return false;
+  }
+  for (let i = 0; i < segment.length; i++) {
+    const code = segment.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = segment.charCodeAt(++i);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return !/[/\\?#]|[^\S ]/.test(segment);
+}
+
+function buildAzureDevOpsSegments(
+  rawOrg: string,
+  rawProject: string | undefined,
+  rawRepo: string
+): {
+  owner: string;
+  repo: string;
+  urlPath: string;
+} {
+  const org = decodeURIComponent(rawOrg.trim());
+  const repo = decodeURIComponent(rawRepo.trim()).replace(/\.git$/, "");
+  const project = rawProject !== undefined ? decodeURIComponent(rawProject.trim()) : repo;
+
+  if (!org || org === "." || org === ".." || !REPO_SEGMENT_PATTERN.test(org)) {
+    throw new Error(`Invalid Azure DevOps repository segment: ${org || "(empty)"}`);
+  }
+  for (const seg of [project, repo]) {
+    if (!isValidAzureDevOpsName(seg)) {
+      throw new Error(`Invalid Azure DevOps repository segment: ${seg || "(empty)"}`);
+    }
+  }
+  return {
+    owner: `${org}/${project}`,
+    repo,
+    urlPath: `${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}`,
+  };
+}
+
 function parseAzureDevOpsSegments(allSegments: string[]): {
   owner: string;
   repo: string;
@@ -117,38 +164,15 @@ function parseAzureDevOpsSegments(allSegments: string[]): {
 } {
   const gitIdx = allSegments.indexOf("_git");
   if (gitIdx >= 1 && allSegments.length > gitIdx + 1) {
-    const org = decodeURIComponent(allSegments[0].trim());
-    const project =
-      gitIdx >= 2
-        ? decodeURIComponent(allSegments[1].trim())
-        : decodeURIComponent(allSegments[gitIdx + 1].trim()).replace(/\.git$/, "");
-    const repo = decodeURIComponent(allSegments[gitIdx + 1].trim()).replace(/\.git$/, "");
-    for (const seg of [org, project, repo]) {
-      if (!seg || seg === "." || seg === ".." || !REPO_SEGMENT_PATTERN.test(seg)) {
-        throw new Error(`Invalid Azure DevOps repository segment: ${seg || "(empty)"}`);
-      }
-    }
-    return {
-      owner: `${org}/${project}`,
-      repo,
-      urlPath: `${org}/${project}/_git/${repo}`,
-    };
+    return buildAzureDevOpsSegments(
+      allSegments[0],
+      gitIdx >= 2 ? allSegments[1] : undefined,
+      allSegments[gitIdx + 1]
+    );
   }
   // SSH v3 form: v3/{org}/{project}/{repo}
   if (allSegments[0] === "v3" && allSegments.length >= 4) {
-    const org = decodeURIComponent(allSegments[1].trim());
-    const project = decodeURIComponent(allSegments[2].trim());
-    const repo = decodeURIComponent(allSegments[3].trim()).replace(/\.git$/, "");
-    for (const seg of [org, project, repo]) {
-      if (!seg || seg === "." || seg === ".." || !REPO_SEGMENT_PATTERN.test(seg)) {
-        throw new Error(`Invalid Azure DevOps repository segment: ${seg || "(empty)"}`);
-      }
-    }
-    return {
-      owner: `${org}/${project}`,
-      repo,
-      urlPath: `${org}/${project}/_git/${repo}`,
-    };
+    return buildAzureDevOpsSegments(allSegments[1], allSegments[2], allSegments[3]);
   }
   throw new Error(
     "Azure DevOps URL must include organization, project, and /_git/<repo> (or ssh v3/<org>/<project>/<repo>)"
@@ -346,19 +370,59 @@ export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): Repo
   }
 }
 
-function getProviderAuthHeader(provider?: RepoProvider): string | null {
+function normalizeEnvHost(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).hostname.toLowerCase() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return trimmed.replace(/\/+$/, "").toLowerCase();
+}
+
+function resolveCloneHost(repoInfo: RepoInfo, cloneUrl: string): string | undefined {
+  const explicit = repoInfo.host?.trim().toLowerCase();
+  if (explicit) return explicit;
+  try {
+    return new URL(cloneUrl).hostname.toLowerCase() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function getProviderAuthHeader(provider?: RepoProvider, host?: string): string | null {
+  const normalizedHost = host?.trim().toLowerCase();
+  if (!normalizedHost) return null;
+
   if (provider === "gitlab") {
+    const configuredGitLabHost = normalizeEnvHost(process.env.GITLAB_HOST);
+    if (normalizedHost !== "gitlab.com" && normalizedHost !== configuredGitLabHost) {
+      return null;
+    }
     const token = process.env.GITLAB_TOKEN?.trim();
     if (!token) return null;
     return `Authorization: Basic ${Buffer.from(`oauth2:${token}`, "utf8").toString("base64")}`;
   }
   if (provider === "azure-devops") {
-    const token = (process.env.AZURE_DEVOPS_EXT_GIT_PAT || process.env.SYSTEM_ACCESSTOKEN)?.trim();
+    if (normalizedHost !== "dev.azure.com") return null;
+    const token =
+      process.env.AZURE_DEVOPS_EXT_GIT_PAT?.trim() || process.env.SYSTEM_ACCESSTOKEN?.trim();
     if (!token) return null;
     return `Authorization: Basic ${Buffer.from(`:${token}`, "utf8").toString("base64")}`;
   }
-  if (provider === "github" || !provider) {
-    const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN)?.trim();
+  if (provider === "github") {
+    const token =
+      normalizedHost === "github.com"
+        ? process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim()
+        : process.env.GH_ENTERPRISE_TOKEN?.trim() || process.env.GITHUB_ENTERPRISE_TOKEN?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
+  }
+  if (!provider && normalizedHost === "github.com") {
+    const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
     if (!token) return null;
     return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
   }
@@ -421,14 +485,7 @@ export async function cloneRepo(
   // defense in depth. `never` additionally broke file:// clones for no production
   // gain (parseGitHubUrl only yields https). It is a global option, so it must
   // precede `clone`.
-  const cloneArgs = ["-c", "protocol.file.allow=user"];
-  if (allowAuth && !useSshClone && /^https?:\/\//i.test(cloneUrl)) {
-    const authHeader = getProviderAuthHeader(repoInfo.provider);
-    if (authHeader) {
-      cloneArgs.push("-c", `http.extraheader=${authHeader}`);
-    }
-  }
-  cloneArgs.push("clone");
+  const cloneArgs = ["-c", "protocol.file.allow=user", "clone"];
   if (!fullClone) {
     cloneArgs.push("--filter=blob:none", "--depth", "1");
   }
@@ -483,7 +540,7 @@ export async function cloneRepo(
     // untrusted URL cannot reach private repositories via stored credential
     // helpers or gitconfig rewrites. CLI `--auth` explicitly opts in to the
     // operator's credential helpers/SSH/env tokens while keeping non-interactive.
-    const cloneEnv = allowAuth
+    const cloneEnv: NodeJS.ProcessEnv = allowAuth
       ? {
           ...process.env,
           GIT_TERMINAL_PROMPT: "0",
@@ -496,6 +553,23 @@ export async function cloneRepo(
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_SYSTEM: "/dev/null",
         };
+    // Pass HTTP auth headers through Git's env-config rather than argv (`-c`) so
+    // base64-encoded credentials are never exposed via process listings, and scope
+    // the extraheader key to the target HTTPS host.
+    if (allowAuth && !useSshClone && /^https:\/\//i.test(cloneUrl)) {
+      const cloneHost = resolveCloneHost(repoInfo, cloneUrl);
+      const authHeader = getProviderAuthHeader(repoInfo.provider, cloneHost);
+      if (authHeader) {
+        const rawCount = cloneEnv.GIT_CONFIG_COUNT?.trim();
+        const parsedCount =
+          rawCount && /^\d+$/.test(rawCount) ? Number.parseInt(rawCount, 10) : NaN;
+        const existingCount = Number.isSafeInteger(parsedCount) ? parsedCount : 0;
+        const configKey = cloneHost ? `http.https://${cloneHost}/.extraheader` : "http.extraheader";
+        cloneEnv.GIT_CONFIG_COUNT = String(existingCount + 1);
+        cloneEnv[`GIT_CONFIG_KEY_${existingCount}`] = configKey;
+        cloneEnv[`GIT_CONFIG_VALUE_${existingCount}`] = authHeader;
+      }
+    }
     await execFileAsync("git", cloneArgs, {
       timeout: CLONE_TIMEOUT_MS,
       env: cloneEnv,

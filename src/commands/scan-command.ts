@@ -16,7 +16,7 @@ import { generateTechRadar, getRiskEmoji } from "../radar.js";
 import { buildSecuritySarifLog } from "../sarif.js";
 import { analyzeSecurityPatterns, getSecurityGrade, type SecurityAnalysis } from "../security.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
-import type { TechRadar } from "../types.js";
+import type { RepoProvider, TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
@@ -29,6 +29,8 @@ export interface ScanCommandOptions {
   exclude?: string[];
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Compare with a previous scan JSON report. */
   baseline?: string;
   /** Maximum per-score deterioration allowed by --check with --baseline. */
@@ -254,7 +256,12 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
 
       const health = computeRepoHealth(scan);
       const metrics = computeCodebaseMetrics(scan);
-      const security = await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
+      const security =
+        format === "sarif"
+          ? await analyzeSecurityPatterns(scanRoot, scan.files, packageJson, {
+              maxSourceFiles: Infinity,
+            })
+          : await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
       const deps = await extractDependencies(scanRoot);
       const radar = generateTechRadar(
         scan.stack,
@@ -295,8 +302,17 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
         const sarif = buildSecuritySarifLog(security, {
           toolVersion: pkg.version,
           ...(subdir ? { subdir } : {}),
+          scanTruncated,
         });
         console.log(JSON.stringify(sarif, null, 2));
+        if (scanTruncated || security.sourceFilesTruncated) {
+          console.error(
+            chalk.red(
+              "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."
+            )
+          );
+          return 1;
+        }
       } else if (format === "json") {
         console.log(JSON.stringify({ ...report, ...(comparison && { comparison }) }, null, 2));
       } else {

@@ -5,7 +5,7 @@ import { extractDependencies } from "../deps.js";
 import { generateTechRadar, getRiskEmoji } from "../radar.js";
 import { analyzeSecurityPatterns } from "../security.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
-import type { TechRadar } from "../types.js";
+import type { RepoProvider, TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
@@ -18,6 +18,8 @@ export interface RadarCommandOptions {
   exclude?: string[];
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the radar report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero on a partial scan or when the onboarding-risk score exceeds `maxRisk` (CI gate). */

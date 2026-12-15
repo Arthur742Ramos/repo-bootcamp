@@ -31,6 +31,7 @@ graph TD
     if (parsed?.kind !== "flowchart") throw new Error("expected flowchart");
     expect(parsed.direction).toBe("TD");
     expect(parsed.subgraphs.map((s) => s.label)).toEqual(["my-app", "Runtime Dependencies"]);
+    expect(parsed.nodes.map((n) => n.id)).toEqual(["APP", "Runtime_0", "Runtime_1", "DevNode"]);
     const expressNode = parsed.nodes.find((n) => n.id === "Runtime_0");
     expect(expressNode?.label).toBe("express & cors");
     expect(parsed.nodes.find((n) => n.id === "APP")?.shape).toBe("cylinder");
@@ -42,6 +43,40 @@ graph TD
       style: "dashed",
       label: "dev",
       arrow: true,
+    });
+  });
+
+  it("excludes subgraph placeholder nodes for nested and forward-referenced subgraphs", () => {
+    const code = `graph TD
+  APP[("my-app")] --> DependencyCategories
+  subgraph DependencyCategories["Dependency Categories"]
+    direction TB
+    subgraph Framework["Framework"]
+      direction TB
+      express["express"]
+    end
+    subgraph Testing["Testing"]
+      direction TB
+      vitest["vitest"]
+    end
+    Framework ~~~ Testing
+  end
+`;
+    const parsed = parseMermaidDiagram(code);
+    expect(parsed?.kind).toBe("flowchart");
+    if (parsed?.kind !== "flowchart") throw new Error("expected flowchart");
+    expect(parsed.nodes.map((n) => n.id)).toEqual(["APP", "express", "vitest"]);
+    expect(parsed.edges).toContainEqual({
+      from: "APP",
+      to: "DependencyCategories",
+      style: "solid",
+      arrow: true,
+    });
+    expect(parsed.edges).toContainEqual({
+      from: "Framework",
+      to: "Testing",
+      style: "invisible",
+      arrow: false,
     });
   });
 

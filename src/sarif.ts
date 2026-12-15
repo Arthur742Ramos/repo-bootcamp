@@ -36,6 +36,16 @@ export interface SarifResult {
   }>;
 }
 
+export interface SarifNotification {
+  level: SarifLevel;
+  message: { text: string };
+}
+
+export interface SarifInvocation {
+  executionSuccessful: boolean;
+  toolExecutionNotifications?: SarifNotification[];
+}
+
 export interface SarifLog {
   $schema: string;
   version: "2.1.0";
@@ -48,8 +58,16 @@ export interface SarifLog {
         rules: SarifRule[];
       };
     };
+    invocations: SarifInvocation[];
     results: SarifResult[];
   }>;
+}
+
+export interface BuildSecuritySarifOptions {
+  toolVersion: string;
+  subdir?: string;
+  /** True when the repository file walk was truncated before visiting all files. */
+  scanTruncated?: boolean;
 }
 
 const SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json";
@@ -85,12 +103,22 @@ function buildRuleId(finding: SecurityFinding): string {
 }
 
 function toArtifactUri(file: string, subdir?: string): string {
-  const cleanFile = file.replace(/\\/g, "/").replace(/^\.?\/+/, "");
+  const cleanFile = file
+    .replace(/\\/g, "/")
+    .replace(/^(?:\.\/)+/, "")
+    .replace(/^\/+/, "");
   const cleanSubdir = subdir
     ?.replace(/\\/g, "/")
-    .replace(/^\.?\/+/, "")
-    .replace(/\/+$/, "");
-  return cleanSubdir ? `${cleanSubdir}/${cleanFile}` : cleanFile;
+    .replace(/^(?:\.\/)+/, "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .replace(/^\.$/, "");
+  const relativePath = cleanSubdir ? `${cleanSubdir}/${cleanFile}` : cleanFile;
+  return relativePath
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
 }
 
 /**
@@ -98,7 +126,7 @@ function toArtifactUri(file: string, subdir?: string): string {
  */
 export function buildSecuritySarifLog(
   analysis: SecurityAnalysis,
-  options: { toolVersion: string; subdir?: string }
+  options: BuildSecuritySarifOptions
 ): SarifLog {
   const ruleMap = new Map<string, SarifRule>();
   const results: SarifResult[] = [];
@@ -153,6 +181,29 @@ export function buildSecuritySarifLog(
     results.push(result);
   }
 
+  const notifications: SarifNotification[] = [];
+  if (options.scanTruncated) {
+    notifications.push({
+      level: "error",
+      message: {
+        text: "Repository file scan was truncated at --max-files; unexamined files may contain unreported findings.",
+      },
+    });
+  }
+  if (analysis.sourceFilesTruncated) {
+    notifications.push({
+      level: "error",
+      message: {
+        text: "Security analysis did not scan all eligible source files; findings are incomplete.",
+      },
+    });
+  }
+
+  const invocation: SarifInvocation =
+    notifications.length > 0
+      ? { executionSuccessful: false, toolExecutionNotifications: notifications }
+      : { executionSuccessful: true };
+
   return {
     $schema: SARIF_SCHEMA_URL,
     version: "2.1.0",
@@ -166,6 +217,7 @@ export function buildSecuritySarifLog(
             rules: [...ruleMap.values()],
           },
         },
+        invocations: [invocation],
         results,
       },
     ],

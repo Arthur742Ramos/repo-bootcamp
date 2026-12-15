@@ -2,7 +2,7 @@ import chalk from "chalk";
 
 import { analyzeChangeImpact, buildImportGraph, getKeyFilesForImpact } from "../impact.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
-import type { ChangeImpact } from "../types.js";
+import type { ChangeImpact, RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
@@ -15,6 +15,8 @@ export interface ImpactCommandOptions {
   exclude?: string[];
   /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
   auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the impact analysis as JSON for machine consumption. */
   json?: boolean;
   /** When no file is given, how many key files to analyze. Defaults to 10. */

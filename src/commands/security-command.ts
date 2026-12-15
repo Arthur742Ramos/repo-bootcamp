@@ -171,15 +171,29 @@ export async function runSecurityCommand(
       const packageJson = await readContainedFile(scanRoot, "package.json")
         .then((content) => JSON.parse(content) as Record<string, unknown>)
         .catch(() => undefined);
-      const analysis = await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
+      const analysis =
+        format === "sarif"
+          ? await analyzeSecurityPatterns(scanRoot, scan.files, packageJson, {
+              maxSourceFiles: Infinity,
+            })
+          : await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
       const filesScanned = scan.files.length;
 
       if (format === "sarif") {
         const sarif = buildSecuritySarifLog(analysis, {
           toolVersion: pkg.version,
           ...(subdir ? { subdir } : {}),
+          scanTruncated,
         });
         console.log(JSON.stringify(sarif, null, 2));
+        if (scanTruncated || analysis.sourceFilesTruncated) {
+          console.error(
+            chalk.red(
+              "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."
+            )
+          );
+          return 1;
+        }
       } else if (format === "json") {
         console.log(
           JSON.stringify(
