@@ -5,6 +5,8 @@ const runAskCommand = vi.fn().mockResolvedValue(undefined);
 const runDocsCommand = vi.fn().mockResolvedValue(undefined);
 const runPullRequestDiff = vi.fn().mockResolvedValue(undefined);
 const runMainCommand = vi.fn().mockResolvedValue(undefined);
+const runSecurityCommand = vi.fn().mockResolvedValue(undefined);
+const runScanCommand = vi.fn().mockResolvedValue(undefined);
 const startServer = vi.fn();
 
 vi.mock("../src/commands/preflight-command.js", () => ({
@@ -21,6 +23,12 @@ vi.mock("../src/commands/diff-command.js", () => ({
 }));
 vi.mock("../src/commands/main-command.js", () => ({
   runMainCommand: (...args: any[]) => runMainCommand(...args),
+}));
+vi.mock("../src/commands/security-command.js", () => ({
+  runSecurityCommand: (...args: any[]) => runSecurityCommand(...args),
+}));
+vi.mock("../src/commands/scan-command.js", () => ({
+  runScanCommand: (...args: any[]) => runScanCommand(...args),
 }));
 vi.mock("../src/web/server.js", () => ({
   startServer: (...args: any[]) => startServer(...args),
@@ -271,5 +279,12 @@ describe("CLI option routing past root-command flag collisions", () => {
   it("preserves short branch/output aliases around the command boundary", async () => {
     await runArgv(["-o", "before", "diff", "owner/repo#1", "-o", "after"]);
     expect(runPullRequestDiff.mock.calls[0][1].output).toBe("after");
+  });
+
+  it("routes --format sarif on security and scan past the root --format collision", async () => {
+    await runArgv(["security", ".", "--format", "sarif"]);
+    expect(runSecurityCommand.mock.calls[0][1]).toMatchObject({ format: "sarif" });
+    await runArgv(["scan", ".", "--format", "sarif"]);
+    expect(runScanCommand.mock.calls[0][1]).toMatchObject({ format: "sarif" });
   });
 });

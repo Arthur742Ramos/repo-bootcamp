@@ -7,7 +7,7 @@ export function projectedCacheFilename(
   phase: CachePhase,
   projection = {
     facts: "|projection=facts-v2-effective-analysis-inputs",
-    deps: "|projection=mixed-ecosystems-v12-contained-metadata",
+    deps: "|projection=mixed-ecosystems-v13-dotnet-java",
     security: "|projection=security-v1-contained-metadata",
     impact: "",
     cycles: "",

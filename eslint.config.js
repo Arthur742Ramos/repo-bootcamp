@@ -10,6 +10,7 @@ export default [
   js.configs.recommended,
   {
     files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/web/client/**/*.{ts,tsx}"],
     languageOptions: {
       parser: tsParser,
       parserOptions: {
@@ -28,6 +29,28 @@ export default [
       "no-undef": "off",
 
       // Allow flexibility for small CLIs; keep TS strictness handled by tsc.
+      "@typescript-eslint/no-explicit-any": "warn",
+      "@typescript-eslint/no-unused-vars": "error",
+      "@typescript-eslint/no-floating-promises": "error",
+      "prefer-const": "error",
+    },
+  },
+  {
+    files: ["src/web/client/**/*.{ts,tsx}"],
+    languageOptions: {
+      parser: tsParser,
+      parserOptions: {
+        ecmaVersion: "latest",
+        sourceType: "module",
+        project: "./tsconfig.web-client.json",
+      },
+    },
+    plugins: {
+      "@typescript-eslint": tsPlugin,
+    },
+    rules: {
+      ...tsPlugin.configs.recommended.rules,
+      "no-undef": "off",
       "@typescript-eslint/no-explicit-any": "warn",
       "@typescript-eslint/no-unused-vars": "error",
       "@typescript-eslint/no-floating-promises": "error",

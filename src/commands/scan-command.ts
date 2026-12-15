@@ -13,15 +13,22 @@ import { extractDependencies } from "../deps.js";
 import { computeRepoHealth, type RepoHealth } from "../health.js";
 import { computeCodebaseMetrics, type CodebaseMetrics } from "../metrics.js";
 import { generateTechRadar, getRiskEmoji } from "../radar.js";
+import { buildSecuritySarifLog } from "../sarif.js";
 import { analyzeSecurityPatterns, getSecurityGrade, type SecurityAnalysis } from "../security.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp scan` command. */
 export interface ScanCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
   /** Compare with a previous scan JSON report. */
   baseline?: string;
   /** Maximum per-score deterioration allowed by --check with --baseline. */
@@ -30,6 +37,8 @@ export interface ScanCommandOptions {
   checkReadiness?: boolean;
   /** Emit the combined report as JSON for machine consumption. */
   json?: boolean;
+  /** Output format: text (default), json, or sarif (SARIF 2.1.0 security findings). */
+  format?: "text" | "json" | "sarif";
   /** Exit non-zero on a partial scan or when the lowest score is below `minScore`. */
   check?: boolean;
   /** Minimum passing score for `--check` (0-100). Defaults to 70. */
@@ -184,9 +193,14 @@ function printReport(
 export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions): Promise<void> {
   const minScore = finiteOr(opts.minScore, 70);
   const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+  const format = opts.format ?? (opts.json ? "json" : "text");
+  const machineOutput = format === "json" || format === "sarif";
   const metadata = { schemaVersion: SCAN_SCHEMA_VERSION, analyzerVersion: pkg.version, maxFiles };
   let baseline: ScanSnapshot | undefined;
   try {
+    if (format !== "text" && format !== "json" && format !== "sarif") {
+      throw new Error(`Invalid format: ${String(format)}. Use: text, json, or sarif.`);
+    }
     if (opts.checkReadiness && (!opts.baseline || !opts.check)) {
       throw new Error("--check-readiness requires both --baseline and --check.");
     }
@@ -223,91 +237,107 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
     return;
   }
 
-  await withResolvedRepo(repoUrl, opts, "Scan failed", async (repoSource) => {
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
-    const scanTruncated = scan.scanTruncated === true;
-    const packageJson = await readContainedFile(repoSource.path, "package.json")
-      .then((content) => JSON.parse(content) as Record<string, unknown>)
-      .catch(() => undefined);
+  await withResolvedRepo(
+    repoUrl,
+    { ...opts, json: machineOutput },
+    "Scan failed",
+    async (repoSource) => {
+      const { scanRoot, subdir, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
+      const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
+        probeTruncation: true,
+        ...scanOpts,
+      });
+      const scanTruncated = scan.scanTruncated === true;
+      const packageJson = await readContainedFile(scanRoot, "package.json")
+        .then((content) => JSON.parse(content) as Record<string, unknown>)
+        .catch(() => undefined);
 
-    const health = computeRepoHealth(scan);
-    const metrics = computeCodebaseMetrics(scan);
-    const security = await analyzeSecurityPatterns(repoSource.path, scan.files, packageJson);
-    const deps = await extractDependencies(repoSource.path);
-    const radar = generateTechRadar(
-      scan.stack,
-      scan.files,
-      deps,
-      security,
-      !!scan.readme,
-      !!scan.contributing
-    );
-    const scores = combinedScores(health, metrics, security);
-    const filesScanned = scan.files.length;
+      const health = computeRepoHealth(scan);
+      const metrics = computeCodebaseMetrics(scan);
+      const security = await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
+      const deps = await extractDependencies(scanRoot);
+      const radar = generateTechRadar(
+        scan.stack,
+        scan.files,
+        deps,
+        security,
+        !!scan.readme,
+        !!scan.contributing
+      );
+      const scores = combinedScores(health, metrics, security);
+      const filesScanned = scan.files.length;
 
-    const report = {
-      metadata,
-      repo: repoSource.repoInfo.fullName,
-      filesScanned,
-      scanTruncated,
-      scores: {
-        health: { score: health.score, grade: health.grade },
-        metrics: { score: metrics.approachability.score, grade: metrics.approachability.grade },
-        security: {
-          score: security.score,
-          grade: getSecurityGrade(security.score, security.sourceFilesScanned),
+      const report = {
+        metadata,
+        repo: repoSource.repoInfo.fullName,
+        filesScanned,
+        scanTruncated,
+        scores: {
+          health: { score: health.score, grade: health.grade },
+          metrics: { score: metrics.approachability.score, grade: metrics.approachability.grade },
+          security: {
+            score: security.score,
+            grade: getSecurityGrade(security.score, security.sourceFilesScanned),
+          },
+          onboardingRisk: { score: radar.onboardingRisk.score, grade: radar.onboardingRisk.grade },
+          lowest: scores.lowest,
         },
-        onboardingRisk: { score: radar.onboardingRisk.score, grade: radar.onboardingRisk.grade },
-        lowest: scores.lowest,
-      },
-      health,
-      metrics,
-      security,
-      onboardingRisk: radar.onboardingRisk,
-    };
-    const comparison =
-      baseline && !scanTruncated
-        ? compareScanSnapshots(baseline, report, opts.maxRegression ?? 0)
-        : undefined;
-    if (opts.json) {
-      console.log(JSON.stringify({ ...report, ...(comparison && { comparison }) }, null, 2));
-    } else {
-      printReport(health, metrics, security, radar, repoSource.repoInfo.fullName, filesScanned);
-      if (scanTruncated) {
-        console.error(
-          chalk.yellow(
-            "Scan hit --max-files. Scores are provisional; raise the limit for a complete scan."
-          )
-        );
-        if (baseline) console.error(chalk.yellow("Baseline comparison was not performed."));
+        health,
+        metrics,
+        security,
+        onboardingRisk: radar.onboardingRisk,
+      };
+      const comparison =
+        baseline && !scanTruncated
+          ? compareScanSnapshots(baseline, report, opts.maxRegression ?? 0)
+          : undefined;
+      if (format === "sarif") {
+        const sarif = buildSecuritySarifLog(security, {
+          toolVersion: pkg.version,
+          ...(subdir ? { subdir } : {}),
+        });
+        console.log(JSON.stringify(sarif, null, 2));
+      } else if (format === "json") {
+        console.log(JSON.stringify({ ...report, ...(comparison && { comparison }) }, null, 2));
+      } else {
+        printReport(health, metrics, security, radar, repoSource.repoInfo.fullName, filesScanned);
+        if (scanTruncated) {
+          console.error(
+            chalk.yellow(
+              "Scan hit --max-files. Scores are provisional; raise the limit for a complete scan."
+            )
+          );
+          if (baseline) console.error(chalk.yellow("Baseline comparison was not performed."));
+        }
+        if (comparison) console.log(formatScanComparison(comparison));
       }
-      if (comparison) console.log(formatScanComparison(comparison));
-    }
 
-    if (scanTruncated && (opts.check || baseline)) return 1;
+      if (scanTruncated && (opts.check || baseline)) return 1;
 
-    const scoreRegressed = opts.check && comparison?.regressed;
-    const readinessRegressed = opts.checkReadiness && comparison?.readinessRegressed;
-    if (scoreRegressed || readinessRegressed) {
-      if (!opts.json) {
-        if (scoreRegressed)
-          console.error(chalk.red("Scan scores regressed beyond the allowed tolerance."));
-        if (readinessRegressed) console.error(chalk.red("One or more readiness checks regressed."));
+      const scoreRegressed = opts.check && comparison?.regressed;
+      const readinessRegressed = opts.checkReadiness && comparison?.readinessRegressed;
+      if (scoreRegressed || readinessRegressed) {
+        if (!machineOutput) {
+          if (scoreRegressed)
+            console.error(chalk.red("Scan scores regressed beyond the allowed tolerance."));
+          if (readinessRegressed)
+            console.error(chalk.red("One or more readiness checks regressed."));
+        }
+        return 1;
       }
-      return 1;
-    }
 
-    if (opts.check && scores.lowest < minScore) {
-      if (!opts.json) {
-        console.error(
-          chalk.red(
-            `❌ Lowest score ${scores.lowest}/100 is below the required minimum of ${minScore}.`
-          )
-        );
+      if (opts.check && scores.lowest < minScore) {
+        if (!machineOutput) {
+          console.error(
+            chalk.red(
+              `❌ Lowest score ${scores.lowest}/100 is below the required minimum of ${minScore}.`
+            )
+          );
+        }
+        return 1;
       }
-      return 1;
-    }
 
-    return 0;
-  });
+      return 0;
+    }
+  );
 }

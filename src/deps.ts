@@ -3,6 +3,7 @@
  * Extracts and visualizes dependencies from various package managers
  */
 
+import { readdir } from "fs/promises";
 import { readContainedFile } from "./fs-safe.js";
 import { isWellFormedSourceText, sourcePathCode } from "./source-links.js";
 import { scanTomlMetadata } from "./toml-metadata-scan.js";
@@ -24,7 +25,7 @@ export interface Dependency {
   type: "runtime" | "dev" | "peer" | "optional";
   description?: string;
   /** Present only when multiple ecosystems contribute dependencies. */
-  ecosystem?: "node" | "rust" | "python" | "go";
+  ecosystem?: "node" | "rust" | "python" | "go" | "dotnet" | "java";
   sourceFile?: string;
 }
 
@@ -484,6 +485,344 @@ async function extractGoDependencies(repoPath: string): Promise<DependencyAnalys
   }
 }
 
+function stripXmlComments(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+function parseXmlAttributes(rawAttrs: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const pattern = /([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const match of rawAttrs.matchAll(pattern)) {
+    attrs[match[1].toLowerCase()] = (match[2] ?? match[3] ?? "").trim();
+  }
+  return attrs;
+}
+
+function extractXmlTagText(block: string, tag: string): string | undefined {
+  const match = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(block);
+  return match ? match[1].trim() : undefined;
+}
+
+function buildCategories(deps: Dependency[]): DependencyCategory[] {
+  const categoryMap = new Map<string, string[]>();
+  for (const dep of deps) {
+    const category = categorizeDependency(dep.name.toLowerCase());
+    if (category) {
+      const list = categoryMap.get(category) ?? [];
+      if (!list.includes(dep.name)) list.push(dep.name);
+      categoryMap.set(category, list);
+    }
+  }
+  return Array.from(categoryMap, ([name, names]) => ({ name, deps: names })).sort(
+    (a, b) => b.deps.length - a.deps.length
+  );
+}
+
+/**
+ * Extract .NET / NuGet dependencies from root project files (.csproj, .fsproj,
+ * .vbproj), Directory.Packages.props, and packages.config.
+ */
+async function extractDotnetDependencies(
+  repoPath: string,
+  onSource?: (source: string) => void
+): Promise<DependencyAnalysis | null> {
+  const runtime: Dependency[] = [];
+  const dev: Dependency[] = [];
+  const seen = new Set<string>();
+  const centralVersions = new Map<string, string>();
+  const sources: string[] = [];
+
+  const add = (name: string, version: string, isDev: boolean): void => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const entry: Dependency = {
+      name: trimmed,
+      version: version.trim() || "*",
+      type: isDev ? "dev" : "runtime",
+    };
+    if (isDev) dev.push(entry);
+    else runtime.push(entry);
+  };
+
+  // Central Package Management versions (Directory.Packages.props)
+  try {
+    const cpm = stripXmlComments(await readContainedFile(repoPath, "Directory.Packages.props"));
+    sources.push("Directory.Packages.props");
+    for (const match of cpm.matchAll(
+      /<PackageVersion\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageVersion>)/gi
+    )) {
+      const attrs = parseXmlAttributes(match[1]);
+      const name = attrs.include || attrs.update;
+      const version =
+        attrs.version || (match[2] ? extractXmlTagText(match[2], "Version") : undefined);
+      if (name && version) {
+        centralVersions.set(name.toLowerCase(), version);
+      }
+    }
+  } catch {
+    // No Directory.Packages.props
+  }
+
+  let projectFiles: string[];
+  try {
+    const entries = await readdir(repoPath, { withFileTypes: true });
+    projectFiles = entries
+      .filter((e) => e.isFile() && /\.(?:csproj|fsproj|vbproj)$/i.test(e.name))
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b));
+  } catch {
+    projectFiles = [];
+  }
+
+  for (const projectFile of projectFiles) {
+    try {
+      const content = stripXmlComments(await readContainedFile(repoPath, projectFile));
+      sources.push(projectFile);
+      for (const match of content.matchAll(
+        /<PackageReference\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageReference>)/gi
+      )) {
+        const attrs = parseXmlAttributes(match[1]);
+        const body = match[2] ?? "";
+        const name = attrs.include || attrs.update;
+        if (!name) continue;
+        const rawVersion =
+          attrs.version ||
+          attrs.versionoverride ||
+          extractXmlTagText(body, "Version") ||
+          extractXmlTagText(body, "VersionOverride") ||
+          centralVersions.get(name.toLowerCase()) ||
+          "*";
+        const privateAssets = (
+          attrs.privateassets ||
+          extractXmlTagText(body, "PrivateAssets") ||
+          ""
+        ).toLowerCase();
+        const isDev = privateAssets === "all";
+        add(name, rawVersion, isDev);
+      }
+    } catch {
+      // Skip unreadable project file
+    }
+  }
+
+  // Fallback to packages.config
+  try {
+    const content = stripXmlComments(await readContainedFile(repoPath, "packages.config"));
+    sources.push("packages.config");
+    for (const match of content.matchAll(/<package\b([^>]*?)\/?>/gi)) {
+      const attrs = parseXmlAttributes(match[1]);
+      if (attrs.id) {
+        add(attrs.id, attrs.version || "*", attrs.developmentdependency === "true");
+      }
+    }
+  } catch {
+    // No packages.config
+  }
+
+  // If only Directory.Packages.props existed (e.g. root of a multi-project .NET repo)
+  if (runtime.length === 0 && dev.length === 0 && centralVersions.size > 0) {
+    try {
+      const cpm = stripXmlComments(await readContainedFile(repoPath, "Directory.Packages.props"));
+      for (const match of cpm.matchAll(
+        /<PackageVersion\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageVersion>)/gi
+      )) {
+        const attrs = parseXmlAttributes(match[1]);
+        const name = attrs.include || attrs.update;
+        const version =
+          attrs.version || (match[2] ? extractXmlTagText(match[2], "Version") : undefined) || "*";
+        if (name) add(name, version, false);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  const totalCount = runtime.length + dev.length;
+  if (totalCount === 0) return null;
+  onSource?.(sources[0] ?? "Directory.Packages.props");
+  return {
+    packageManager: "nuget",
+    totalCount,
+    runtime,
+    dev,
+    peer: [],
+    categories: buildCategories([...runtime, ...dev]),
+  };
+}
+
+function stripCStyleComments(source: string): string {
+  const out: string[] = [];
+  let quote = "";
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out.push(ch);
+      if (ch === "\\" && i + 1 < source.length) {
+        out.push(source[++i]);
+      } else if (ch === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out.push(ch);
+    } else if (ch === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      out.push(" ");
+    } else if (ch === "/" && next === "/") {
+      let end = i + 2;
+      while (end < source.length && source[end] !== "\n" && source[end] !== "\r") end++;
+      i = end - 1;
+    } else {
+      out.push(ch);
+    }
+  }
+  return out.join("");
+}
+
+/**
+ * Extract Java / JVM dependencies from Maven (pom.xml) or Gradle
+ * (build.gradle.kts / build.gradle).
+ */
+async function extractJavaDependencies(
+  repoPath: string,
+  onSource?: (source: string) => void
+): Promise<DependencyAnalysis | null> {
+  // 1. Maven pom.xml
+  try {
+    const rawPom = stripXmlComments(await readContainedFile(repoPath, "pom.xml"));
+    const props = new Map<string, string>();
+    const propsBlock = /<properties\b[^>]*>([\s\S]*?)<\/properties>/i.exec(rawPom)?.[1];
+    if (propsBlock) {
+      for (const match of propsBlock.matchAll(/<([A-Za-z0-9._-]+)>([^<]*)<\/\1>/g)) {
+        props.set(match[1], match[2].trim());
+      }
+    }
+    const resolveProp = (val: string | undefined): string => {
+      if (!val) return "*";
+      return val.replace(/\$\{([^}]+)\}/g, (full, key: string) => props.get(key.trim()) ?? full);
+    };
+
+    // Exclude <dependencyManagement> declarations from direct dependencies
+    const directXml = rawPom.replace(
+      /<dependencyManagement\b[^>]*>[\s\S]*?<\/dependencyManagement>/gi,
+      ""
+    );
+    const runtime: Dependency[] = [];
+    const dev: Dependency[] = [];
+    const seen = new Set<string>();
+
+    for (const block of directXml.matchAll(/<dependency\b[^>]*>([\s\S]*?)<\/dependency>/gi)) {
+      const body = block[1];
+      const groupId = extractXmlTagText(body, "groupId");
+      const artifactId = extractXmlTagText(body, "artifactId");
+      if (!groupId || !artifactId) continue;
+      const name = `${groupId}:${artifactId}`;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const version = resolveProp(extractXmlTagText(body, "version"));
+      const scope = (extractXmlTagText(body, "scope") || "compile").toLowerCase();
+      const isDev = scope === "test" || scope === "provided";
+      const entry: Dependency = { name, version, type: isDev ? "dev" : "runtime" };
+      if (isDev) dev.push(entry);
+      else runtime.push(entry);
+    }
+
+    const totalCount = runtime.length + dev.length;
+    if (totalCount > 0) {
+      onSource?.("pom.xml");
+      return {
+        packageManager: "maven",
+        totalCount,
+        runtime,
+        dev,
+        peer: [],
+        categories: buildCategories([...runtime, ...dev]),
+      };
+    }
+  } catch {
+    // No pom.xml
+  }
+
+  // 2. Gradle build.gradle.kts / build.gradle
+  for (const gradleFile of ["build.gradle.kts", "build.gradle"] as const) {
+    try {
+      const cleaned = stripCStyleComments(await readContainedFile(repoPath, gradleFile));
+      const runtime: Dependency[] = [];
+      const dev: Dependency[] = [];
+      const seen = new Set<string>();
+      const devConfigs = new Set([
+        "testimplementation",
+        "testruntimeonly",
+        "testcompileonly",
+        "testcompile",
+        "compileonly",
+        "annotationprocessor",
+        "kapt",
+        "ksp",
+      ]);
+
+      const add = (config: string, name: string, version: string): void => {
+        const key = name.toLowerCase();
+        if (!name || seen.has(key)) return;
+        seen.add(key);
+        const isDev = devConfigs.has(config.toLowerCase());
+        const entry: Dependency = {
+          name,
+          version: version.trim() || "*",
+          type: isDev ? "dev" : "runtime",
+        };
+        if (isDev) dev.push(entry);
+        else runtime.push(entry);
+      };
+
+      const configPattern =
+        /\b(implementation|api|runtimeOnly|compileOnly|testImplementation|testRuntimeOnly|testCompileOnly|annotationProcessor|kapt|ksp|compile|testCompile)\s*(?:\(\s*|\s+)["']([^"'\s:]+:[^"'\s:]+(?::[^"'\s:]+)?)["']/g;
+      for (const match of cleaned.matchAll(configPattern)) {
+        const [, config, coords] = match;
+        const parts = coords.split(":");
+        add(config, `${parts[0]}:${parts[1]}`, parts[2] || "*");
+      }
+
+      const mapPattern =
+        /\b(implementation|api|runtimeOnly|compileOnly|testImplementation|testRuntimeOnly|testCompileOnly|annotationProcessor|kapt|ksp|compile|testCompile)\s*\(([^)]+)\)/g;
+      for (const match of cleaned.matchAll(mapPattern)) {
+        const [, config, args] = match;
+        const group = /\bgroup\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1];
+        const artifact = /\bname\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1];
+        if (!group || !artifact) continue;
+        const version = /\bversion\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1] || "*";
+        add(config, `${group}:${artifact}`, version);
+      }
+
+      const totalCount = runtime.length + dev.length;
+      if (totalCount > 0) {
+        onSource?.(gradleFile);
+        return {
+          packageManager: "gradle",
+          totalCount,
+          runtime,
+          dev,
+          peer: [],
+          categories: buildCategories([...runtime, ...dev]),
+        };
+      }
+    } catch {
+      // Try next Gradle filename
+    }
+  }
+
+  return null;
+}
+
 /**
  * Extract dependencies from the repository
  */
@@ -491,6 +830,8 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
   // Keep each extractor's own precedence and parsing rules. Only combine
   // ecosystems that actually contribute records at the selected root.
   let pythonSource = "pyproject.toml";
+  let dotnetSource = "Directory.Packages.props";
+  let javaSource = "pom.xml";
   const results = [
     {
       result: await extractNpmDependencies(repoPath),
@@ -510,6 +851,20 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
       sourceFile: pythonSource,
     },
     { result: await extractGoDependencies(repoPath), ecosystem: "go", sourceFile: "go.mod" },
+    {
+      result: await extractDotnetDependencies(repoPath, (source) => {
+        dotnetSource = source;
+      }),
+      ecosystem: "dotnet",
+      sourceFile: dotnetSource,
+    },
+    {
+      result: await extractJavaDependencies(repoPath, (source) => {
+        javaSource = source;
+      }),
+      ecosystem: "java",
+      sourceFile: javaSource,
+    },
   ] as const;
   const contributing = results.filter(({ result }) => result && result.totalCount > 0);
   // Return the original object for single ecosystems, including an empty npm

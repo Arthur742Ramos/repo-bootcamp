@@ -6,8 +6,18 @@
 import { resolve, basename } from "path";
 import { stat, rm, access } from "fs/promises";
 import { homedir } from "os";
-import { parseGitHubUrl, cloneRepo, getHeadCommitSha, isWorkingTreeDirty } from "./ingest.js";
+import {
+  parseGitHubUrl,
+  cloneRepo,
+  getHeadCommitSha,
+  isWorkingTreeDirty,
+  type CloneRepoOptions,
+  type ParseRepoUrlOptions,
+} from "./ingest.js";
 import type { RepoInfo } from "./types.js";
+
+/** Options for resolving a remote repository with optional auth or custom hosts. */
+export type ResolveRepoOptions = ParseRepoUrlOptions & CloneRepoOptions;
 
 /**
  * Represents a resolved repository source
@@ -118,7 +128,8 @@ function createLocalRepoInfo(localPath: string, repoName: string, commitSha?: st
 export async function resolveRepo(
   input: string,
   outputDir: string = process.cwd(),
-  branch?: string
+  branch?: string,
+  options?: ResolveRepoOptions
 ): Promise<RepoSource> {
   if (isLocalPath(input)) {
     // Handle local path
@@ -170,9 +181,13 @@ export async function resolveRepo(
       },
     };
   } else {
-    // Handle GitHub URL
-    const repoInfo = parseGitHubUrl(input);
-    const clonePath = await cloneRepo(repoInfo, outputDir, branch);
+    // Handle remote repository URL
+    const repoInfo = options?.customHosts
+      ? parseGitHubUrl(input, { customHosts: options.customHosts })
+      : parseGitHubUrl(input);
+    const clonePath = options?.allowAuth
+      ? await cloneRepo(repoInfo, outputDir, branch, undefined, { allowAuth: true })
+      : await cloneRepo(repoInfo, outputDir, branch);
 
     return {
       path: clonePath,

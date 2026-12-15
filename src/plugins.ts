@@ -181,6 +181,8 @@ export interface BootcampConfig {
     excludeDocs?: string[];
     customDocs?: { name: string; template: string }[];
   };
+  /** Custom self-hosted Git host-to-provider mappings (e.g. `{ "git.example.com": "github" }`). */
+  hosts?: Record<string, import("./types.js").RepoProvider>;
 }
 
 // v5's default loader no longer resolves merge keys or these data tags.

@@ -4,11 +4,17 @@ import { analyzeChangeImpact, buildImportGraph, getKeyFilesForImpact } from "../
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { ChangeImpact } from "../types.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp impact` command. */
 export interface ImpactCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
   /** Emit the impact analysis as JSON for machine consumption. */
   json?: boolean;
   /** When no file is given, how many key files to analyze. Defaults to 10. */
@@ -86,17 +92,25 @@ export async function runImpactCommand(
   file: string | undefined,
   opts: ImpactCommandOptions
 ): Promise<void> {
+  const normalized = file === undefined ? undefined : normalizePath(file);
+  if (normalized === "") {
+    console.error(chalk.red("Pass a repository-relative path to a source file."));
+    process.exit(1);
+    return;
+  }
   const top = finiteOr(opts.top, 10, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Impact analysis failed", async (repoSource) => {
     const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
     // Read one extra entry to distinguish an exact fit from a partial scan.
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles + 1);
+    const scan = scanOpts
+      ? await scanRepositoryFiles(repoSource.path, maxFiles + 1, scanOpts)
+      : await scanRepositoryFiles(repoSource.path, maxFiles + 1);
     const scanTruncated = scan.files.length > maxFiles;
     const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
-    const graph = await buildImportGraph(repoSource.path, files);
+    const graph = await buildImportGraph(scanRoot, files);
 
-    const normalized = file ? normalizePath(file) : undefined;
     if (normalized && !graph.has(normalized)) {
       console.error(chalk.red(`File not found in scanned sources: ${normalized}`));
       console.error(
@@ -113,7 +127,7 @@ export async function runImpactCommand(
 
     const impacts: ChangeImpact[] = [];
     for (const target of targets) {
-      impacts.push(await analyzeChangeImpact(repoSource.path, files, target, graph));
+      impacts.push(await analyzeChangeImpact(scanRoot, files, target, graph));
     }
 
     if (!opts.json && scanTruncated) {

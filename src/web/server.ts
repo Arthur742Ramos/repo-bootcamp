@@ -10,7 +10,13 @@ import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
 import { getIndexHtml } from "./templates.js";
-import { registerRoutes, startJobPruner, stopJobPruner } from "./routes.js";
+import {
+  cleanupAllAskCheckouts,
+  registerRoutes,
+  startJobPruner,
+  stopJobPruner,
+  type RegisterRoutesOptions,
+} from "./routes.js";
 
 const DEFAULT_PORT = 3000;
 // Bind to loopback by default so the demo is not reachable from the LAN/VPN.
@@ -38,7 +44,7 @@ function getNonceDirective(res: ServerResponse): string {
 /**
  * Create Express app
  */
-export function createApp(): express.Application {
+export function createApp(options: RegisterRoutesOptions = {}): express.Application {
   const app = express();
   app.use((_req, res, next) => {
     res.locals.cspNonce = randomBytes(32).toString("base64");
@@ -96,7 +102,7 @@ export function createApp(): express.Application {
     res.sendStatus(204);
   });
 
-  registerRoutes(app);
+  registerRoutes(app, options);
 
   return app;
 }
@@ -106,9 +112,10 @@ export function createApp(): express.Application {
  */
 export function startServer(
   port: number = DEFAULT_PORT,
-  host: string = DEFAULT_HOST
+  host: string = DEFAULT_HOST,
+  options: RegisterRoutesOptions = {}
 ): ReturnType<express.Application["listen"]> {
-  const app = createApp();
+  const app = createApp(options);
 
   const server = app.listen(port, host, () => {
     startJobPruner();
@@ -119,6 +126,7 @@ export function startServer(
   });
   server.on("close", () => {
     stopJobPruner();
+    void cleanupAllAskCheckouts();
   });
 
   return server;

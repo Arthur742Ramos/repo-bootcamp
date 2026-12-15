@@ -263,4 +263,20 @@ describe("runScanCommand", () => {
     );
     expect(mockExit).toHaveBeenCalledWith(1);
   });
+
+  it("forwards --exclude and rejects escaping --subdir", async () => {
+    await runScanCommand("https://github.com/test/repo", {
+      json: true,
+      exclude: ["dist/**", "fixtures/**"],
+    });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, {
+      probeTruncation: true,
+      exclude: ["dist/**", "fixtures/**"],
+    });
+
+    await expect(
+      runScanCommand("https://github.com/test/repo", { subdir: "../outside" })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
 });

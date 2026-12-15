@@ -25,6 +25,8 @@ export async function runAskCommand(
     verbose?: boolean;
     model?: string;
     noClone?: boolean;
+    auth?: boolean;
+    customHosts?: Record<string, import("../types.js").RepoProvider>;
     question?: string;
   }
 ): Promise<void> {
@@ -55,7 +57,9 @@ export async function runAskCommand(
       repoInfo = repoSource.repoInfo;
       status(chalk.gray(`Repository: ${repoSource.path}`));
     } else {
-      repoInfo = parseGitHubUrl(repoUrl);
+      repoInfo = options.customHosts
+        ? parseGitHubUrl(repoUrl, { customHosts: options.customHosts })
+        : parseGitHubUrl(repoUrl);
       status(chalk.gray(`Repository: ${repoInfo.fullName}`));
     }
   } catch (error: unknown) {
@@ -70,7 +74,9 @@ export async function runAskCommand(
   } else {
     status(chalk.gray("Cloning repository..."));
     try {
-      repoPath = await cloneRepository(repoInfo, options.branch, false);
+      repoPath = options.auth
+        ? await cloneRepository(repoInfo, options.branch, false, { allowAuth: true })
+        : await cloneRepository(repoInfo, options.branch, false);
     } catch (error: unknown) {
       console.error(chalk.red(`Clone failed: ${(error as Error).message}`));
       process.exit(1);

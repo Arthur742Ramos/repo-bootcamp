@@ -99,6 +99,26 @@ describe("selected-directory source links", () => {
     ).toBeNull();
     expect(buildBlobUrl({ ...repo, host: undefined }, "src/index.ts")).toBeNull();
   });
+
+  it("builds Azure DevOps source links for branches and detached commits", () => {
+    const adoRepo: RepoInfo = {
+      owner: "fabrikam/Northwind",
+      repo: "inventory",
+      url: "https://dev.azure.com/fabrikam/Northwind/_git/inventory",
+      branch: "main",
+      fullName: "fabrikam/Northwind/inventory",
+      provider: "azure-devops",
+      host: "dev.azure.com",
+      sourcePathPrefix: "packages/api",
+    };
+    expect(buildBlobUrl(adoRepo, "src/index.ts")).toBe(
+      "https://dev.azure.com/fabrikam/Northwind/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GBmain"
+    );
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(buildBlobUrl({ ...adoRepo, branch: "HEAD", commitSha: sha }, "src/index.ts")).toBe(
+      `https://dev.azure.com/fabrikam/Northwind/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GC${sha}`
+    );
+  });
   it("does not turn traversal, empty files, or an absolute prefix into a scoped remote link", () => {
     const scoped = { ...repo, sourcePathPrefix: "packages/app" };
     expect(buildBlobUrl(scoped, "../other/index.ts")).toBeNull();

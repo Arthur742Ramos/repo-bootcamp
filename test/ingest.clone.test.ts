@@ -20,7 +20,7 @@ vi.mock("fs/promises", async () => {
   };
 });
 
-import { cloneRepo } from "../src/ingest.js";
+import { cloneRepo, parseGitHubUrl, parseHostProviderSpecs } from "../src/ingest.js";
 import type { RepoInfo } from "../src/types.js";
 
 let targetDir: string;
@@ -222,5 +222,57 @@ describe("cloneRepo hardening", () => {
     await cloneRepo(repoInfo, targetDir);
     expect(cloneCalls[0]).toContain("file:///tmp/source-repo");
     expect(cloneCalls[0]).not.toContain("file:///tmp/source-repo.git");
+  });
+
+  it("supports opt-in allowAuth with SSH cloneUrl and token auth headers without leaking tokens in URLs", async () => {
+    const capturedCalls: Array<{ args: string[]; env: Record<string, string | undefined> }> = [];
+    mockExecFile.mockImplementation(
+      (_cmd: unknown, args: unknown, optsOrCb: unknown, maybeCb?: unknown) => {
+        const argsList = args as string[];
+        if (argsList.includes("clone")) {
+          const env = (optsOrCb as { env?: Record<string, string | undefined> })?.env ?? {};
+          capturedCalls.push({ args: argsList, env });
+        }
+        invokeExecCallback(optsOrCb, maybeCb, null, { stdout: "main\n", stderr: "" });
+        return {} as never;
+      }
+    );
+
+    const prevToken = process.env.GITHUB_TOKEN;
+    process.env.GITHUB_TOKEN = "ghp_secret_test_token";
+    try {
+      const sshInfo = parseGitHubUrl("git@git.corp.example:acme/private-repo.git", {
+        customHosts: parseHostProviderSpecs(["git.corp.example=github"]),
+      });
+      await cloneRepo(sshInfo, targetDir, undefined, false, { allowAuth: true });
+      expect(capturedCalls[0].args).toContain("git@git.corp.example:acme/private-repo.git");
+      expect(capturedCalls[0].env.GIT_CONFIG_GLOBAL).toBeUndefined();
+      expect(capturedCalls[0].env.GIT_TERMINAL_PROMPT).toBe("0");
+
+      const httpsInfo = parseGitHubUrl("https://git.corp.example/acme/private-repo", {
+        customHosts: { "git.corp.example": "github" },
+      });
+      await cloneRepo(httpsInfo, targetDir, undefined, false, { allowAuth: true });
+      const headerArg = capturedCalls[1].args.find((a) => a.startsWith("http.extraheader="));
+      expect(headerArg).toContain("Authorization: Basic ");
+      expect(capturedCalls[1].args.join(" ")).not.toContain("ghp_secret_test_token");
+      expect(capturedCalls[1].env.GIT_CONFIG_GLOBAL).toBeUndefined();
+
+      const adoInfo = parseGitHubUrl("https://dev.azure.com/fabrikam/Northwind/_git/inventory");
+      expect(adoInfo).toMatchObject({
+        owner: "fabrikam/Northwind",
+        repo: "inventory",
+        provider: "azure-devops",
+        host: "dev.azure.com",
+      });
+      await cloneRepo(adoInfo, targetDir);
+      expect(capturedCalls[2].args).toContain(
+        "https://dev.azure.com/fabrikam/Northwind/_git/inventory"
+      );
+      expect(capturedCalls[2].env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+    } finally {
+      if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+      else process.env.GITHUB_TOKEN = prevToken;
+    }
   });
 });

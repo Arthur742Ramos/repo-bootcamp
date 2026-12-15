@@ -393,6 +393,29 @@ export const WEB_STYLES = `
     .markdown-preview blockquote { padding: 1rem; background: var(--canvas); }
     .markdown-preview summary { cursor: pointer; }
     .markdown-preview :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .mermaid-diagram { margin: 1rem 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--canvas); overflow: hidden; }
+    .mermaid-canvas { overflow-x: auto; padding: 1rem; }
+    .mermaid-svg { display: block; max-width: 100%; height: auto; margin: 0 auto; font-family: var(--font-mono); }
+    .mermaid-node-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+    .mermaid-node-accent { fill: var(--surface-raised); stroke: var(--accent); stroke-width: 1.5; }
+    .mermaid-node-label { fill: var(--ink); font-size: 0.875rem; font-family: var(--font-mono); }
+    .mermaid-edge { fill: none; stroke: var(--ink-muted); stroke-width: 1.5; }
+    .mermaid-edge-dashed { stroke-dasharray: 5 4; }
+    .mermaid-edge-thick { stroke-width: 2.5; stroke: var(--accent); }
+    .mermaid-edge-label { fill: var(--ink-muted); font-size: 0.8125rem; font-family: var(--font-sans); }
+    .mermaid-arrowhead { fill: var(--ink-muted); }
+    .mermaid-subgraph { fill: var(--surface); fill-opacity: 0.45; stroke: var(--border); stroke-width: 1; stroke-dasharray: 4 3; }
+    .mermaid-subgraph-label { fill: var(--ink-muted); font-size: 0.8125rem; font-weight: 600; font-family: var(--font-sans); }
+    .mermaid-lifeline { stroke: var(--border); stroke-width: 1; stroke-dasharray: 4 4; }
+    .mermaid-pie-slice { stroke: var(--canvas); stroke-width: 1.5; }
+    .mermaid-pie-0 { fill: var(--accent); }
+    .mermaid-pie-1 { fill: var(--success); }
+    .mermaid-pie-2 { fill: var(--warning); }
+    .mermaid-pie-3 { fill: var(--danger); }
+    .mermaid-pie-4 { fill: var(--ink-muted); }
+    .mermaid-source { border-top: 1px solid var(--border); padding: 0.5rem 0.75rem; background: var(--surface); }
+    .mermaid-source summary { color: var(--ink-muted); font-size: 0.8125rem; font-weight: 600; }
+    .mermaid-source pre { margin-top: 0.5rem; }
     .clipboard-fallback { position: fixed; opacity: 0; pointer-events: none; }
     .empty-filter { color: var(--ink-muted); font-size: 0.8125rem; padding: 0.75rem 0; }
     .empty-filter[hidden] { display: none; }

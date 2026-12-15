@@ -28,11 +28,132 @@ import frameworkMaps from "./data/framework-maps.json" with { type: "json" };
 
 const execFileAsync = promisify(execFile);
 const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;
+const CUSTOM_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+const VALID_REPO_PROVIDERS: readonly RepoProvider[] = [
+  "github",
+  "gitlab",
+  "bitbucket",
+  "azure-devops",
+];
 const SUPPORTED_REPOSITORY_HOSTS: Record<string, RepoProvider> = {
   "github.com": "github",
   "gitlab.com": "gitlab",
   "bitbucket.org": "bitbucket",
+  "dev.azure.com": "azure-devops",
 };
+
+/** Options for parsing repository URLs with optional self-hosted Git providers. */
+export interface ParseRepoUrlOptions {
+  customHosts?: Record<string, RepoProvider>;
+}
+
+/** Options controlling Git clone authentication behavior. */
+export interface CloneRepoOptions {
+  /**
+   * Allow Git credential helpers, SSH URLs, and provider auth tokens from the
+   * environment. Always kept false in the web demo; opt-in only via CLI `--auth`.
+   */
+  allowAuth?: boolean;
+}
+
+/** Parse a CLI `--host-provider <host=provider>` specification. */
+export function parseHostProviderSpec(spec: string): [string, RepoProvider] {
+  const eq = spec.indexOf("=");
+  if (eq <= 0 || eq === spec.length - 1) {
+    throw new Error(
+      `Invalid --host-provider value: ${JSON.stringify(spec)}. Expected <hostname>=<provider> (e.g. git.example.com=github).`
+    );
+  }
+  const host = spec.slice(0, eq).trim().toLowerCase();
+  const provider = spec
+    .slice(eq + 1)
+    .trim()
+    .toLowerCase() as RepoProvider;
+  if (!CUSTOM_HOST_PATTERN.test(host) || host.includes("..")) {
+    throw new Error(`Invalid repository hostname in --host-provider: ${JSON.stringify(host)}`);
+  }
+  if (!VALID_REPO_PROVIDERS.includes(provider)) {
+    throw new Error(
+      `Unsupported provider ${JSON.stringify(provider)} in --host-provider. Use: ${VALID_REPO_PROVIDERS.join(", ")}.`
+    );
+  }
+  return [host, provider];
+}
+
+/** Parse repeatable `--host-provider` specs into a normalized host map. */
+export function parseHostProviderSpecs(specs?: string[]): Record<string, RepoProvider> | undefined {
+  if (!specs || specs.length === 0) return undefined;
+  const result: Record<string, RepoProvider> = {};
+  for (const spec of specs) {
+    const [host, provider] = parseHostProviderSpec(spec);
+    result[host] = provider;
+  }
+  return result;
+}
+
+function buildHostRegistry(
+  customHosts?: Record<string, RepoProvider>
+): Record<string, RepoProvider> {
+  if (!customHosts) return SUPPORTED_REPOSITORY_HOSTS;
+  const merged: Record<string, RepoProvider> = { ...SUPPORTED_REPOSITORY_HOSTS };
+  for (const [rawHost, rawProvider] of Object.entries(customHosts)) {
+    const host = rawHost.trim().toLowerCase();
+    const provider = String(rawProvider).trim().toLowerCase() as RepoProvider;
+    if (!CUSTOM_HOST_PATTERN.test(host) || host.includes("..")) {
+      throw new Error(`Invalid custom repository host: ${JSON.stringify(rawHost)}`);
+    }
+    if (!VALID_REPO_PROVIDERS.includes(provider)) {
+      throw new Error(`Unsupported provider for host ${JSON.stringify(host)}: ${rawProvider}`);
+    }
+    merged[host] = provider;
+  }
+  return merged;
+}
+
+function parseAzureDevOpsSegments(allSegments: string[]): {
+  owner: string;
+  repo: string;
+  urlPath: string;
+} {
+  const gitIdx = allSegments.indexOf("_git");
+  if (gitIdx >= 1 && allSegments.length > gitIdx + 1) {
+    const org = decodeURIComponent(allSegments[0].trim());
+    const project =
+      gitIdx >= 2
+        ? decodeURIComponent(allSegments[1].trim())
+        : decodeURIComponent(allSegments[gitIdx + 1].trim()).replace(/\.git$/, "");
+    const repo = decodeURIComponent(allSegments[gitIdx + 1].trim()).replace(/\.git$/, "");
+    for (const seg of [org, project, repo]) {
+      if (!seg || seg === "." || seg === ".." || !REPO_SEGMENT_PATTERN.test(seg)) {
+        throw new Error(`Invalid Azure DevOps repository segment: ${seg || "(empty)"}`);
+      }
+    }
+    return {
+      owner: `${org}/${project}`,
+      repo,
+      urlPath: `${org}/${project}/_git/${repo}`,
+    };
+  }
+  // SSH v3 form: v3/{org}/{project}/{repo}
+  if (allSegments[0] === "v3" && allSegments.length >= 4) {
+    const org = decodeURIComponent(allSegments[1].trim());
+    const project = decodeURIComponent(allSegments[2].trim());
+    const repo = decodeURIComponent(allSegments[3].trim()).replace(/\.git$/, "");
+    for (const seg of [org, project, repo]) {
+      if (!seg || seg === "." || seg === ".." || !REPO_SEGMENT_PATTERN.test(seg)) {
+        throw new Error(`Invalid Azure DevOps repository segment: ${seg || "(empty)"}`);
+      }
+    }
+    return {
+      owner: `${org}/${project}`,
+      repo,
+      urlPath: `${org}/${project}/_git/${repo}`,
+    };
+  }
+  throw new Error(
+    "Azure DevOps URL must include organization, project, and /_git/<repo> (or ssh v3/<org>/<project>/<repo>)"
+  );
+}
 
 function isSafeBranchName(branch: string): boolean {
   return (
@@ -46,12 +167,12 @@ function isSafeBranchName(branch: string): boolean {
 }
 
 function parseSegmentsForOwnerRepo(
-  host: string,
+  provider: RepoProvider,
   allSegments: string[]
 ): { owner: string; repo: string } {
   let segments = allSegments;
 
-  if (host === "gitlab.com") {
+  if (provider === "gitlab") {
     const markerIndex = segments.findIndex(
       (segment, index) =>
         index >= 2 && (segment === "-" || segment === "tree" || segment === "blob")
@@ -105,30 +226,49 @@ function parseSshRepositoryUrl(url: string): { host: string; pathSegments: strin
 }
 
 /**
- * Parse a repository URL (GitHub, GitLab, or Bitbucket) into owner/repo components
+ * Parse a repository URL (GitHub, GitLab, Bitbucket, Azure DevOps, or a
+ * configured self-hosted host) into owner/repo components.
  */
-export function parseGitHubUrl(url: string): RepoInfo {
+export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): RepoInfo {
   const trimmedUrl = url?.trim();
   if (!trimmedUrl || /[\r\n\t]/.test(trimmedUrl)) {
     throw new Error(`Invalid GitHub URL: ${url}`);
   }
 
+  const hostRegistry = buildHostRegistry(options?.customHosts);
+
   try {
     const sshParsed = parseSshRepositoryUrl(trimmedUrl);
     if (sshParsed) {
-      const provider = SUPPORTED_REPOSITORY_HOSTS[sshParsed.host];
+      const normalizedHost =
+        sshParsed.host === "ssh.dev.azure.com" ? "dev.azure.com" : sshParsed.host;
+      const provider = hostRegistry[normalizedHost];
       if (!provider) {
         throw new Error(`Unsupported repository host: ${sshParsed.host}`);
       }
-      const { owner, repo } = parseSegmentsForOwnerRepo(sshParsed.host, sshParsed.pathSegments);
+      if (provider === "azure-devops") {
+        const { owner, repo, urlPath } = parseAzureDevOpsSegments(sshParsed.pathSegments);
+        return {
+          owner,
+          repo,
+          url: `https://${normalizedHost}/${urlPath}`,
+          cloneUrl: trimmedUrl,
+          branch: "main",
+          fullName: `${owner}/${repo}`,
+          provider,
+          host: normalizedHost,
+        };
+      }
+      const { owner, repo } = parseSegmentsForOwnerRepo(provider, sshParsed.pathSegments);
       return {
         owner,
         repo,
-        url: `https://${sshParsed.host}/${owner}/${repo}`,
+        url: `https://${normalizedHost}/${owner}/${repo}`,
+        cloneUrl: trimmedUrl,
         branch: "main",
         fullName: `${owner}/${repo}`,
         provider,
-        host: sshParsed.host,
+        host: normalizedHost,
       };
     }
 
@@ -145,9 +285,9 @@ export function parseGitHubUrl(url: string): RepoInfo {
       !trimmedUrl.includes("://") &&
       !trimmedUrl.includes("@") &&
       /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(trimmedUrl) &&
-      !SUPPORTED_REPOSITORY_HOSTS[shorthandSegments[0].toLowerCase()]
+      !hostRegistry[shorthandSegments[0].toLowerCase()]
     ) {
-      const { owner, repo } = parseSegmentsForOwnerRepo("github.com", shorthandSegments);
+      const { owner, repo } = parseSegmentsForOwnerRepo("github", shorthandSegments);
       return {
         owner,
         repo,
@@ -167,7 +307,7 @@ export function parseGitHubUrl(url: string): RepoInfo {
       throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
     }
     const host = parsed.hostname.toLowerCase();
-    const provider = SUPPORTED_REPOSITORY_HOSTS[host];
+    const provider = hostRegistry[host];
     if (!provider) {
       throw new Error(`Unsupported repository host: ${host}`);
     }
@@ -176,7 +316,21 @@ export function parseGitHubUrl(url: string): RepoInfo {
       .split("/")
       .map((segment) => segment.trim())
       .filter(Boolean);
-    const { owner, repo } = parseSegmentsForOwnerRepo(host, pathSegments);
+
+    if (provider === "azure-devops") {
+      const { owner, repo, urlPath } = parseAzureDevOpsSegments(pathSegments);
+      return {
+        owner,
+        repo,
+        url: `https://${host}/${urlPath}`,
+        branch: "main",
+        fullName: `${owner}/${repo}`,
+        provider,
+        host,
+      };
+    }
+
+    const { owner, repo } = parseSegmentsForOwnerRepo(provider, pathSegments);
 
     return {
       owner,
@@ -192,6 +346,25 @@ export function parseGitHubUrl(url: string): RepoInfo {
   }
 }
 
+function getProviderAuthHeader(provider?: RepoProvider): string | null {
+  if (provider === "gitlab") {
+    const token = process.env.GITLAB_TOKEN?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`oauth2:${token}`, "utf8").toString("base64")}`;
+  }
+  if (provider === "azure-devops") {
+    const token = (process.env.AZURE_DEVOPS_EXT_GIT_PAT || process.env.SYSTEM_ACCESSTOKEN)?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`:${token}`, "utf8").toString("base64")}`;
+  }
+  if (provider === "github" || !provider) {
+    const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN)?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
+  }
+  return null;
+}
+
 /**
  * Clone a repository to a temporary directory
  */
@@ -199,8 +372,10 @@ export async function cloneRepo(
   repoInfo: RepoInfo,
   targetDir: string,
   branch?: string,
-  fullClone?: boolean
+  fullClone?: boolean,
+  options?: CloneRepoOptions
 ): Promise<string> {
+  const allowAuth = options?.allowAuth === true;
   if (!repoInfo?.url || typeof repoInfo.url !== "string") {
     throw new Error("Invalid repository URL");
   }
@@ -225,8 +400,18 @@ export async function cloneRepo(
     throw new Error("Unsafe clone path");
   }
 
-  const cloneUrl =
-    /^https?:\/\//i.test(repoInfo.url) && !repoInfo.url.endsWith(".git")
+  const useSshClone =
+    allowAuth &&
+    typeof repoInfo.cloneUrl === "string" &&
+    /^(?:ssh:\/\/)?git@/i.test(repoInfo.cloneUrl) &&
+    !repoInfo.cloneUrl.startsWith("-") &&
+    !/[\r\n\t]/.test(repoInfo.cloneUrl);
+
+  const cloneUrl = useSshClone
+    ? repoInfo.cloneUrl!
+    : /^https?:\/\//i.test(repoInfo.url) &&
+        repoInfo.provider !== "azure-devops" &&
+        !repoInfo.url.endsWith(".git")
       ? `${repoInfo.url}.git`
       : repoInfo.url;
   // `-c protocol.file.allow=user` is git's post-CVE-2022-39253 default: it permits
@@ -236,7 +421,14 @@ export async function cloneRepo(
   // defense in depth. `never` additionally broke file:// clones for no production
   // gain (parseGitHubUrl only yields https). It is a global option, so it must
   // precede `clone`.
-  const cloneArgs = ["-c", "protocol.file.allow=user", "clone"];
+  const cloneArgs = ["-c", "protocol.file.allow=user"];
+  if (allowAuth && !useSshClone && /^https?:\/\//i.test(cloneUrl)) {
+    const authHeader = getProviderAuthHeader(repoInfo.provider);
+    if (authHeader) {
+      cloneArgs.push("-c", `http.extraheader=${authHeader}`);
+    }
+  }
+  cloneArgs.push("clone");
   if (!fullClone) {
     cloneArgs.push("--filter=blob:none", "--depth", "1");
   }
@@ -287,20 +479,26 @@ export async function cloneRepo(
   };
 
   try {
-    // Harden the clone environment: never prompt for or fetch credentials, and
-    // ignore the operator's global/system gitconfig so an untrusted repo URL
-    // cannot reach private repositories via stored credential helpers or
-    // `insteadOf`/`http.extraheader` rewrites.
+    // Default (and always in web demo): harden the clone environment so an
+    // untrusted URL cannot reach private repositories via stored credential
+    // helpers or gitconfig rewrites. CLI `--auth` explicitly opts in to the
+    // operator's credential helpers/SSH/env tokens while keeping non-interactive.
+    const cloneEnv = allowAuth
+      ? {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+        }
+      : {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_ASKPASS: "echo",
+          // Git for Windows supports /dev/null, but rejects os.devNull's \\.\nul.
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+        };
     await execFileAsync("git", cloneArgs, {
       timeout: CLONE_TIMEOUT_MS,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_ASKPASS: "echo",
-        // Git for Windows supports /dev/null, but rejects os.devNull's \\.\nul.
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_SYSTEM: "/dev/null",
-      },
+      env: cloneEnv,
     });
   } catch (error: unknown) {
     try {

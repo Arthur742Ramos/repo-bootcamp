@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import { analyzeRepo, resolveAnalysisInputs, type AnalysisStats } from "../agent.js";
+import { generateAgentInstructions } from "../agent-instructions.js";
+import { buildDeterministicRepoFacts } from "../deterministic-facts.js";
 import { checkFactPaths } from "../fact-paths.js";
 import { runParallelAnalysis } from "../analysis.js";
 import { readCache, writeCache, type CacheGenerationOptions } from "../cache.js";
@@ -132,6 +134,31 @@ export async function orchestrateAnalysis({
   progress,
   analysisStart,
 }: OrchestrateAnalysisParams): Promise<OrchestratedAnalysisResult> {
+  if (options.noAi) {
+    const deterministicFacts = buildDeterministicRepoFacts(repoInfo, scanResult);
+    const checked = withDetectedCommands(
+      await withCheckedPaths(deterministicFacts, repoPath, scanResult),
+      scanResult
+    );
+    const endTime = Date.now();
+    progress.succeed("Analysis complete (deterministic --no-ai)");
+    const deterministicStats: AnalysisStats = {
+      model: "deterministic",
+      toolCalls: [],
+      totalEvents: 0,
+      responseLength: 0,
+      startTime: analysisStart,
+      endTime,
+    };
+    return {
+      facts: checked,
+      analysisStats: deterministicStats,
+      durationMs: endTime - analysisStart,
+      toolCalls: 0,
+      model: "deterministic",
+    };
+  }
+
   // The LLM "facts" phase is by far the most expensive step (a Copilot call
   // against a ~10-minute budget). Cache it by repo + commit + generation
   // options so a same-commit re-run - e.g. changing --format, adding
@@ -389,6 +416,19 @@ export async function prepareOutputDocuments({
     documents.push({
       name: "DIFF.md",
       content: generateDiffDocs(diffSummary, repoInfo.repo),
+    });
+  }
+
+  if (options.agentInstructions === "agents" || options.agentInstructions === "both") {
+    documents.push({
+      name: "AGENTS.md",
+      content: generateAgentInstructions(finalFacts, "agents", scanResult, repoInfo),
+    });
+  }
+  if (options.agentInstructions === "copilot" || options.agentInstructions === "both") {
+    documents.push({
+      name: "copilot-instructions.md",
+      content: generateAgentInstructions(finalFacts, "copilot", scanResult, repoInfo),
     });
   }
 

@@ -6,11 +6,15 @@ import {
   type Dependency,
   type DependencyAnalysis,
 } from "../deps.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp deps` command. */
 export interface DepsCommandOptions {
   branch?: string;
+  /** Restrict dependency inspection to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
   /** Emit the dependency analysis as JSON for machine consumption. */
   json?: boolean;
   /** Print the Mermaid dependency graph instead of the human-readable report. */
@@ -27,6 +31,9 @@ const MANAGER_LABEL: Record<string, string> = {
   poetry: "Poetry (pyproject.toml)",
   pip: "pip (requirements.txt)",
   go: "Go modules (go.mod)",
+  nuget: "NuGet (.csproj / Directory.Packages.props)",
+  maven: "Maven (pom.xml)",
+  gradle: "Gradle (build.gradle)",
 };
 
 function managerLabel(packageManager: string): string {
@@ -96,7 +103,8 @@ function printReport(deps: DependencyAnalysis, repoName: string): void {
  */
 export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions): Promise<void> {
   await withResolvedRepo(repoUrl, opts, "Dependency analysis failed", async (repoSource) => {
-    const deps = await extractDependencies(repoSource.path);
+    const { scanRoot } = await resolveCommandScanScope(repoSource.path, opts);
+    const deps = await extractDependencies(scanRoot);
 
     if (!deps) {
       if (opts.json) {
@@ -109,7 +117,7 @@ export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions):
         console.log(chalk.yellow("\n📦 No recognized dependency manifest found."));
         console.log(
           chalk.dim(
-            "Looked for package.json, Cargo.toml, pyproject.toml, requirements.txt, and go.mod.\n"
+            "Looked for package.json, Cargo.toml, pyproject.toml, requirements.txt, go.mod, .csproj/Directory.Packages.props, pom.xml, and build.gradle.\n"
           )
         );
       }

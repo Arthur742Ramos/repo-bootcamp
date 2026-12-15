@@ -1,6 +1,6 @@
 import { rm } from "fs/promises";
 
-import { cloneRepo, scanRepo } from "../ingest.js";
+import { cloneRepo, scanRepo, type CloneRepoOptions } from "../ingest.js";
 import type { RepoInfo, ScanResult } from "../types.js";
 
 function validateCloneRequest(repoInfo: RepoInfo, branch?: string): void {
@@ -33,10 +33,13 @@ function validateCloneRequest(repoInfo: RepoInfo, branch?: string): void {
 export async function cloneRepository(
   repoInfo: RepoInfo,
   branch?: string,
-  fullClone?: boolean
+  fullClone?: boolean,
+  options?: CloneRepoOptions
 ): Promise<string> {
   validateCloneRequest(repoInfo, branch);
-  return cloneRepo(repoInfo, process.cwd(), branch, fullClone);
+  return options?.allowAuth
+    ? cloneRepo(repoInfo, process.cwd(), branch, fullClone, { allowAuth: true })
+    : cloneRepo(repoInfo, process.cwd(), branch, fullClone);
 }
 
 export async function scanRepositoryFiles(

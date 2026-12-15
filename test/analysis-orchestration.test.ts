@@ -888,4 +888,68 @@ describe("prepareOutputDocuments", () => {
 
     expect(result.documents.map((d) => d.name)).not.toContain("IMPACT.md");
   });
+
+  it("builds deterministic facts with --no-ai without calling analyzeRepo or cache", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-no-ai-"));
+    try {
+      await mkdir(join(dir, "src"), { recursive: true });
+      await writeFile(
+        join(dir, "README.md"),
+        "# Demo Tool\n\nFast deterministic onboarding fixture for testing offline mode.\n",
+        "utf8"
+      );
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "demo-tool", scripts: { test: "vitest run", build: "tsc" } }),
+        "utf8"
+      );
+      await writeFile(join(dir, "src/index.ts"), "export const ok = true;\n", "utf8");
+      const realScan = await scanRepo(dir, 100);
+      const progress = { update: vi.fn(), succeed: vi.fn(), recordToolCall: vi.fn() } as any;
+
+      const orchestrated = await orchestrateAnalysis({
+        repoPath: dir,
+        repoInfo: { ...mockRepoInfo, commitSha: "abc123" },
+        scanResult: realScan,
+        options: { ...defaultOptions, noAi: true },
+        styleConfig: defaultStyleConfig,
+        progress,
+        analysisStart: Date.now(),
+      });
+
+      expect(analyzeRepoMock).not.toHaveBeenCalled();
+      expect(readCache).not.toHaveBeenCalled();
+      expect(orchestrated.model).toBe("deterministic");
+      expect(orchestrated.facts.purpose).toContain("Fast deterministic onboarding fixture");
+      expect(orchestrated.facts.quickstart.commands.map((c) => c.command)).toContain(
+        "npm run test"
+      );
+
+      const output = await prepareOutputDocuments({
+        repoPath: dir,
+        repoInfo: mockRepoInfo,
+        scanResult: realScan,
+        facts: orchestrated.facts,
+        options: { ...defaultOptions, noAi: true, agentInstructions: "both" },
+        config: null,
+        styleConfig: defaultStyleConfig,
+        progress,
+      });
+
+      const docNames = output.documents.map((d) => d.name);
+      expect(docNames).toContain("BOOTCAMP.md");
+      expect(docNames).toContain("AGENTS.md");
+      expect(docNames).toContain("copilot-instructions.md");
+      const agentsDoc = output.documents.find((d) => d.name === "AGENTS.md")!.content;
+      const copilotDoc = output.documents.find(
+        (d) => d.name === "copilot-instructions.md"
+      )!.content;
+      expect(agentsDoc).toContain("# AGENTS.md");
+      expect(agentsDoc).toContain("npm run test");
+      expect(copilotDoc).toContain(".github/copilot-instructions.md");
+      expect(copilotDoc).toContain("src/");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

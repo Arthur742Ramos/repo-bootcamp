@@ -75,6 +75,13 @@ describe("api.ts exports", () => {
       "suggestGettingStarted",
       "toCommands",
       "CATEGORY_ORDER",
+      "buildDeterministicRepoFacts",
+      "buildSecuritySarifLog",
+      "generateAgentInstructions",
+      "parseAgentInstructionsTarget",
+      "MCP_TOOLS",
+      "handleMcpMessage",
+      "startMcpServer",
     ];
     const runtimeExports = Object.keys(api);
     for (const key of runtimeExports) {

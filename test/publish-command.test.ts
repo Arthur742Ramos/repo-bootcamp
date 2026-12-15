@@ -428,4 +428,55 @@ describe("publish command", () => {
       execFileSync("git", ["branch", "--show-current"], { cwd: repo, encoding: "utf8" }).trim()
     ).toBe("bootcamp/tracked");
   });
+
+  it("publishes into a nested --dest directory and rejects unsafe or symlinked destinations", async () => {
+    const { repo, kit } = await createGitRepo();
+    await runPublishCommand(repo, kit, {
+      apply: true,
+      dest: "./docs/onboarding/",
+      branch: "bootcamp/dest-dir",
+    });
+
+    expect(await readFile(join(repo, "docs", "onboarding", "BOOTCAMP.md"), "utf8")).toContain(
+      "Generated onboarding"
+    );
+    const committed = execFileSync(
+      "git",
+      ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+      { cwd: repo, encoding: "utf8" }
+    )
+      .trim()
+      .split("\n")
+      .sort();
+    expect(committed).toEqual([
+      "docs/onboarding/ANALYSIS_MANIFEST.json",
+      "docs/onboarding/BOOTCAMP.md",
+    ]);
+
+    for (const unsafe of ["../outside", "/abs/path", ".git/hooks", "docs/../../escape"]) {
+      await expect(
+        runPublishCommand(repo, kit, { apply: true, dest: unsafe, branch: "bootcamp/bad-dest" })
+      ).rejects.toThrow("Invalid publish destination");
+    }
+
+    const { repo: symlinkRepo, kit: symlinkKit } = await createGitRepo();
+    const outside = await mkdtemp(join(tmpdir(), "bootcamp-publish-outside-"));
+    temporaryDirectories.push(outside);
+    await symlink(outside, join(symlinkRepo, "docs"));
+    execFileSync("git", ["add", "docs"], { cwd: symlinkRepo });
+    execFileSync("git", ["commit", "-m", "add symlink dir", "--no-gpg-sign"], {
+      cwd: symlinkRepo,
+      stdio: "ignore",
+    });
+    const before = gitState(symlinkRepo);
+
+    await expect(
+      runPublishCommand(symlinkRepo, symlinkKit, {
+        apply: true,
+        dest: "docs/onboarding",
+        branch: "bootcamp/symlink-dest",
+      })
+    ).rejects.toThrow("not a regular directory");
+    expect(gitState(symlinkRepo)).toEqual(before);
+  });
 });

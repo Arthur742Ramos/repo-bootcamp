@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 type SetupOverrides = {
   scanRepositoryFilesError?: Error;
   cleanupRepositoryError?: Error;
+  reuseAskCheckout?: boolean;
 };
 
 async function setupRoutes(overrides: SetupOverrides = {}) {
@@ -118,7 +119,7 @@ async function setupRoutes(overrides: SetupOverrides = {}) {
     await import("../src/web/routes.js");
   const app = express();
   app.use(express.json());
-  registerRoutes(app);
+  registerRoutes(app, { reuseAskCheckout: overrides.reuseAskCheckout });
 
   return {
     app,
@@ -366,5 +367,60 @@ describe("web routes analysis lifecycle", () => {
       force: true,
     });
     expect((await http.get(`/api/jobs/${jobId}`)).status).toBe(404);
+  });
+
+  it("caches identical follow-up questions per job without re-cloning or calling quickAsk again", async () => {
+    const { app, mocks } = await setupRoutes();
+    const http = request(await listenLoopback(app));
+    const startResponse = await http
+      .post("/api/analyze")
+      .send({ repoUrl: "https://github.com/owner/repo" });
+    const jobId = startResponse.body.jobId as string;
+    await waitForTerminalStatus(http, jobId);
+
+    mocks.cloneRepository.mockClear();
+    mocks.quickAsk.mockResolvedValueOnce("Entry point is src/index.ts.");
+
+    const first = await http
+      .post(`/api/jobs/${jobId}/ask`)
+      .send({ question: "Where is the entry point?" });
+    expect(first.status).toBe(200);
+    expect(first.body.cached).toBeUndefined();
+    expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
+    expect(mocks.quickAsk).toHaveBeenCalledTimes(1);
+
+    const second = await http
+      .post(`/api/jobs/${jobId}/ask`)
+      .send({ question: "  where   is the entry point? " });
+    expect(second.status).toBe(200);
+    expect(second.body.cached).toBe(true);
+    expect(second.body.answer).toBe("Entry point is src/index.ts.");
+    expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
+    expect(mocks.quickAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses one follow-up checkout across distinct questions when reuseAskCheckout is enabled and cleans it on expiry", async () => {
+    const { app, mocks, pruneExpiredJobs } = await setupRoutes({ reuseAskCheckout: true });
+    const http = request(await listenLoopback(app));
+    const startResponse = await http
+      .post("/api/analyze")
+      .send({ repoUrl: "https://github.com/owner/repo" });
+    const jobId = startResponse.body.jobId as string;
+    await waitForTerminalStatus(http, jobId);
+
+    mocks.cloneRepository.mockClear();
+    mocks.cleanupRepository.mockClear();
+    mocks.quickAsk.mockResolvedValueOnce("Answer one.").mockResolvedValueOnce("Answer two.");
+
+    const q1 = await http.post(`/api/jobs/${jobId}/ask`).send({ question: "First question?" });
+    const q2 = await http.post(`/api/jobs/${jobId}/ask`).send({ question: "Second question?" });
+    expect(q1.status).toBe(200);
+    expect(q2.status).toBe(200);
+    expect(mocks.cloneRepository).toHaveBeenCalledTimes(1);
+    expect(mocks.quickAsk).toHaveBeenCalledTimes(2);
+    expect(mocks.cleanupRepository).not.toHaveBeenCalled();
+
+    await pruneExpiredJobs(Date.now() + 31 * 60 * 1000);
+    expect(mocks.cleanupRepository).toHaveBeenCalledWith("/tmp/mock-routes-repo");
   });
 });

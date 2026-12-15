@@ -105,6 +105,10 @@ export async function resolveRunConfiguration(
     options.systemPrompt = config.prompts.system;
   }
 
+  if (config?.hosts || options.customHosts) {
+    options.customHosts = { ...config?.hosts, ...options.customHosts };
+  }
+
   normalizeScanScope(options);
   validateRunOptions(options);
 

@@ -225,7 +225,7 @@ describe("actual bounded root local-reference admission exports", () => {
         generationOptions = entry.generationOptions
       ) => projectedCacheFilename({ ...entry, generationOptions }, phase, projection);
       const v9 = filename("deps", "|projection=mixed-ecosystems-v9-pip-logical-lines");
-      const current = filename("deps", "|projection=mixed-ecosystems-v12-contained-metadata");
+      const current = filename("deps", "|projection=mixed-ecosystems-v13-dotnet-java");
       expect(deps!.file).toBe(current);
       const second = await ownedProcess(owned);
       expect(second.home).not.toBe(first.owner.home);

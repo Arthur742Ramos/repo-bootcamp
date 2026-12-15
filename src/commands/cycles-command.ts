@@ -4,11 +4,17 @@ import { buildImportGraph } from "../impact.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import { detectCyclesInImportGraph, type Cycle } from "../cycles.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp cycles` command. */
 export interface CyclesCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
   /** Emit the cycle report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero if the scan hits its cap or exceeds maxCycles (CI gate). */
@@ -74,11 +80,14 @@ export async function runCyclesCommand(repoUrl: string, opts: CyclesCommandOptio
   const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Cycle analysis failed", async (repoSource) => {
+    const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
     // Probe one additional entry to tell a partial scan from an exact fit.
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles + 1);
+    const scan = scanOpts
+      ? await scanRepositoryFiles(repoSource.path, maxFiles + 1, scanOpts)
+      : await scanRepositoryFiles(repoSource.path, maxFiles + 1);
     const scanTruncated = scan.files.length > maxFiles;
     const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
-    const fullGraph = await buildImportGraph(repoSource.path, files);
+    const fullGraph = await buildImportGraph(scanRoot, files);
     const { moduleCount, cycles, rings } = detectCyclesInImportGraph(fullGraph);
 
     if (opts.json) {

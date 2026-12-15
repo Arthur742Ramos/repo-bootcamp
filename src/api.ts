@@ -49,7 +49,27 @@ export {
   generateRunbook,
   generateDiagrams,
 } from "./generator.js";
+export { buildDeterministicRepoFacts } from "./deterministic-facts.js";
+export {
+  buildSecuritySarifLog,
+  type SarifLog,
+  type SarifRule,
+  type SarifResult,
+  type SarifLevel,
+} from "./sarif.js";
+export {
+  generateAgentInstructions,
+  parseAgentInstructionsTarget,
+  type AgentInstructionsTarget,
+} from "./agent-instructions.js";
 export { isLocalPath, resolveRepo } from "./repo-resolver.js";
+export {
+  MCP_TOOLS,
+  handleMcpMessage,
+  startMcpServer,
+  type McpServerOptions,
+  type McpToolDefinition,
+} from "./mcp.js";
 export {
   discoverTasks,
   categorizeTask,

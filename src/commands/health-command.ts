@@ -8,11 +8,17 @@ import {
 } from "../health.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp health` command. */
 export interface HealthCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero when the scan is partial or the score is below `minScore` (CI gate). */
@@ -99,7 +105,11 @@ export async function runHealthCommand(repoUrl: string, opts: HealthCommandOptio
 
   await withResolvedRepo(repoUrl, opts, "Health analysis failed", async (repoSource) => {
     const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const { scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
+      probeTruncation: true,
+      ...scanOpts,
+    });
     const scanTruncated = scan.scanTruncated === true;
     const health = computeRepoHealth(scan);
     const filesScanned = scan.files.length;

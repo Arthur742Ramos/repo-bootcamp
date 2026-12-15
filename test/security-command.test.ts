@@ -210,4 +210,45 @@ describe("runSecurityCommand", () => {
     );
     expect(mockExit).toHaveBeenCalledWith(1);
   });
+
+  it("emits OASIS SARIF 2.1.0 with --format sarif and rejects unknown formats", async () => {
+    analyzeSecurityPatternsMock.mockResolvedValueOnce({
+      ...makeAnalysis(60),
+      findings: [
+        {
+          category: "Injection",
+          title: "Dynamic eval usage",
+          description: "Avoid eval on untrusted input.",
+          severity: "high",
+          file: "src/app.ts",
+          line: 42,
+          recommendation: "Use a safe parser.",
+        },
+        {
+          category: "Injection",
+          title: "Dynamic eval usage",
+          description: "Duplicate finding in another file.",
+          severity: "high",
+          file: "src/other.ts",
+          line: 9,
+        },
+      ],
+    });
+    await runSecurityCommand("https://github.com/test/repo", { format: "sarif" });
+    const sarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(sarif.version).toBe("2.1.0");
+    expect(sarif.runs[0].tool.driver.name).toBe("repo-bootcamp");
+    expect(sarif.runs[0].tool.driver.rules).toHaveLength(1);
+    expect(sarif.runs[0].tool.driver.rules[0].properties["security-severity"]).toBe("7.8");
+    expect(sarif.runs[0].results).toHaveLength(2);
+    expect(sarif.runs[0].results[0].locations[0].physicalLocation).toEqual({
+      artifactLocation: { uri: "src/app.ts" },
+      region: { startLine: 42 },
+    });
+
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { format: "xml" as never })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
 });

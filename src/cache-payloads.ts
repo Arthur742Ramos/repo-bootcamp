@@ -12,7 +12,7 @@ const dependency = z.object({
   version: z.string(),
   type: z.enum(["runtime", "dev", "peer", "optional"]),
   description: z.string().optional(),
-  ecosystem: z.enum(["node", "rust", "python", "go"]).optional(),
+  ecosystem: z.enum(["node", "rust", "python", "go", "dotnet", "java"]).optional(),
   sourceFile: z.string().optional(),
 });
 const deps: z.ZodType<DependencyAnalysis | null> = z

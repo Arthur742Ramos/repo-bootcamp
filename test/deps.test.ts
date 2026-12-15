@@ -2,9 +2,13 @@
  * Tests for dependency analysis
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { markdownToHtml } from "../src/formatter.js";
 import {
+  extractDependencies,
   generateDependencyDiagram,
   generateDependencyDocs,
   type DependencyAnalysis,
@@ -146,5 +150,95 @@ describe("DependencyAnalysis types", () => {
 
     expect(docs).toContain("No runtime dependencies found");
     expect(docs).toContain("No development dependencies found");
+  });
+});
+
+describe(".NET and Java dependency extraction", () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+  });
+
+  it("extracts NuGet dependencies from .csproj and Directory.Packages.props", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-dotnet-"));
+    dirs.push(dir);
+    await writeFile(
+      join(dir, "Directory.Packages.props"),
+      `<Project><ItemGroup><PackageVersion Include="Serilog" Version="4.1.0" /></ItemGroup></Project>`,
+      "utf8"
+    );
+    await writeFile(
+      join(dir, "App.csproj"),
+      `<Project Sdk="Microsoft.NET.Sdk">
+        <!-- <PackageReference Include="Commented.Out" Version="1.0.0" /> -->
+        <ItemGroup>
+          <PackageReference Include="Serilog" />
+          <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+          <PackageReference Include="xunit" Version="2.9.2" PrivateAssets="all" />
+        </ItemGroup>
+      </Project>`,
+      "utf8"
+    );
+    const deps = await extractDependencies(dir);
+    expect(deps).not.toBeNull();
+    expect(deps!.packageManager).toBe("nuget");
+    expect(deps!.runtime).toEqual([
+      { name: "Serilog", version: "4.1.0", type: "runtime" },
+      { name: "Newtonsoft.Json", version: "13.0.3", type: "runtime" },
+    ]);
+    expect(deps!.dev).toEqual([{ name: "xunit", version: "2.9.2", type: "dev" }]);
+  });
+
+  it("extracts Maven pom.xml dependencies with property substitution and ignores dependencyManagement", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-maven-"));
+    dirs.push(dir);
+    await writeFile(
+      join(dir, "pom.xml"),
+      `<project>
+        <properties><jackson.version>2.18.1</jackson.version></properties>
+        <dependencyManagement>
+          <dependencies>
+            <dependency><groupId>org.ignored</groupId><artifactId>bom</artifactId><version>1.0</version></dependency>
+          </dependencies>
+        </dependencyManagement>
+        <dependencies>
+          <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>\${jackson.version}</version></dependency>
+          <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.0</version><scope>test</scope></dependency>
+        </dependencies>
+      </project>`,
+      "utf8"
+    );
+    const deps = await extractDependencies(dir);
+    expect(deps!.packageManager).toBe("maven");
+    expect(deps!.runtime).toEqual([
+      { name: "com.fasterxml.jackson.core:jackson-databind", version: "2.18.1", type: "runtime" },
+    ]);
+    expect(deps!.dev).toEqual([
+      { name: "org.junit.jupiter:junit-jupiter", version: "5.11.0", type: "dev" },
+    ]);
+  });
+
+  it("extracts Gradle build.gradle.kts string and map dependencies while ignoring comments", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-gradle-"));
+    dirs.push(dir);
+    await writeFile(
+      join(dir, "build.gradle.kts"),
+      `dependencies {
+        // implementation("com.ignored:commented:1.0.0")
+        implementation("org.springframework.boot:spring-boot-starter-web:3.4.0")
+        implementation(group = "com.google.guava", name = "guava", version = "33.3.1-jre")
+        testImplementation("org.junit.jupiter:junit-jupiter:5.11.0")
+      }`,
+      "utf8"
+    );
+    const deps = await extractDependencies(dir);
+    expect(deps!.packageManager).toBe("gradle");
+    expect(deps!.runtime.map((d) => `${d.name}@${d.version}`)).toEqual([
+      "org.springframework.boot:spring-boot-starter-web@3.4.0",
+      "com.google.guava:guava@33.3.1-jre",
+    ]);
+    expect(deps!.dev).toEqual([
+      { name: "org.junit.jupiter:junit-jupiter", version: "5.11.0", type: "dev" },
+    ]);
   });
 });

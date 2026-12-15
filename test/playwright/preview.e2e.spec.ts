@@ -158,9 +158,12 @@ test("table of contents links focus headings and diagrams retain readable source
   await page.evaluate("viewFile('GUIDE.md')");
   await page.getByRole("link", { name: "Setup" }).click();
   await expect(page.locator("#renderedContent h2")).toBeFocused();
+  await expect(page.locator("#renderedContent svg.mermaid-svg")).toBeVisible();
   await expect(page.locator("#renderedContent pre")).toContainText("flowchart TD\n  A --> B");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("region", { name: "Code block" })).toBeFocused();
+  await expect(page.locator("#renderedContent .mermaid-canvas")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#renderedContent details.mermaid-source summary")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator("#copyBtn")).toBeFocused();
 });
@@ -218,4 +221,31 @@ test("failed previews can be retried inside the dialog", async ({ page }) => {
     path: `test-results/recovered-preview-${test.info().project.name}.png`,
     fullPage: true,
   });
+});
+
+test("renders Mermaid diagrams as CSP-safe inline SVG with source disclosure", async ({ page }) => {
+  const source = [
+    "# Architecture",
+    "",
+    "```mermaid",
+    "graph TD",
+    '  CLI["CLI <script>alert(1)</script>"] --> Core["Analysis Core"]',
+    '  Core --> Output[("Onboarding Kit")]',
+    "```",
+  ].join("\n");
+  await page.route("**/files/**", (route) =>
+    route.fulfill({ json: { content: source, html: markdownToHtml(source) } })
+  );
+  await page.evaluate("viewFile('ARCHITECTURE.md')");
+  const figure = page.locator("#renderedContent figure.mermaid-diagram");
+  await expect(figure).toBeVisible();
+  const svg = figure.locator("svg.mermaid-svg");
+  await expect(svg).toBeVisible();
+  await expect(svg.locator("g.mermaid-node")).toHaveCount(3);
+  await expect(svg.locator("path.mermaid-edge")).toHaveCount(2);
+  await expect(svg).toContainText("Analysis Core");
+  await expect(figure.locator("script")).toHaveCount(0);
+  await expect(figure.locator("[style]")).toHaveCount(0);
+  await figure.locator("details.mermaid-source summary").click();
+  await expect(figure.locator("details.mermaid-source pre")).toContainText("graph TD");
 });

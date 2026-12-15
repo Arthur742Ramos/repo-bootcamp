@@ -1,7 +1,8 @@
-import { constants, copyFile, lstat, readdir, stat } from "fs/promises";
-import { join, resolve } from "path";
+import { constants, copyFile, lstat, mkdir, readdir, realpath, stat } from "fs/promises";
+import { isAbsolute, join, resolve } from "path";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
+import { isPathInsideDir } from "../utils.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -11,6 +12,7 @@ const SAFE_BRANCH_PATTERN = /^[A-Za-z0-9._/-]+$/;
 export interface PublishCommandOptions {
   apply?: boolean;
   createPr?: boolean;
+  dest?: string;
   branch?: string;
   base?: string;
   title?: string;
@@ -21,10 +23,71 @@ export interface PublishCommandOptions {
 interface PublishPlan {
   repoRoot: string;
   kitRoot: string;
+  dest: string;
   files: string[];
+  destFiles: string[];
   branch: string;
   title: string;
   body: string;
+}
+
+function normalizePublishDest(dest?: string): string {
+  if (dest === undefined) return "";
+  const trimmed = dest.trim();
+  if (!trimmed) return "";
+  if (/[\0\r\n\t]/.test(trimmed) || trimmed.includes("\\") || trimmed.includes(":")) {
+    throw new Error(`Invalid publish destination: ${JSON.stringify(dest)}`);
+  }
+  const normalized = trimmed.replace(/^\.\/+/, "").replace(/\/+$/, "");
+  if (isAbsolute(trimmed) || isAbsolute(normalized) || normalized.startsWith("-")) {
+    throw new Error(
+      `Invalid publish destination: ${JSON.stringify(dest)}. Use a relative directory inside the repository.`
+    );
+  }
+  if (!normalized || normalized === ".") return "";
+  const segments = normalized.split("/");
+  for (const segment of segments) {
+    if (!segment || segment === "." || segment === ".." || segment === ".git") {
+      throw new Error(
+        `Invalid publish destination: ${JSON.stringify(dest)}. Path segments cannot be ".", "..", or ".git".`
+      );
+    }
+  }
+  return segments.join("/");
+}
+
+async function checkDestinationAncestors(repoRoot: string, dest: string): Promise<void> {
+  if (!dest) return;
+  const realRoot = await realpath(repoRoot);
+  const segments = dest.split("/");
+  let current = repoRoot;
+  for (const segment of segments) {
+    current = join(current, segment);
+    try {
+      const info = await lstat(current);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error(
+          `Cannot publish to ${JSON.stringify(dest)}: existing path ${JSON.stringify(segment)} is not a regular directory.`
+        );
+      }
+      const realCurrent = await realpath(current);
+      if (!isPathInsideDir(realRoot, realCurrent)) {
+        throw new Error(
+          `Cannot publish to ${JSON.stringify(dest)}: destination escapes repository root.`
+        );
+      }
+    } catch (error: unknown) {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return;
+      }
+      throw error;
+    }
+  }
 }
 
 async function runGit(args: string[], cwd: string): Promise<string> {
@@ -73,11 +136,15 @@ async function buildPlan(
     throw new Error("Branch contains unsafe characters");
   }
 
+  const dest = normalizePublishDest(options.dest);
   const files = await collectKitFiles(kitRoot);
+  const destFiles = dest ? files.map((file) => `${dest}/${file}`) : [...files];
   return {
     repoRoot,
     kitRoot,
+    dest,
     files,
+    destFiles,
     branch,
     title: options.title || "docs: refresh Repo Bootcamp onboarding kit",
     body:
@@ -88,11 +155,12 @@ async function buildPlan(
 
 function printPlan(plan: PublishPlan): void {
   console.log("Repo Bootcamp publish plan");
-  console.log(`  Repository: ${plan.repoRoot}`);
-  console.log(`  Kit:        ${plan.kitRoot}`);
-  console.log(`  Branch:     ${plan.branch}`);
-  console.log(`  Files:      ${plan.files.join(", ")}`);
-  console.log(`  Title:      ${plan.title}`);
+  console.log(`  Repository:  ${plan.repoRoot}`);
+  console.log(`  Kit:         ${plan.kitRoot}`);
+  console.log(`  Destination: ${plan.dest || "(repository root)"}`);
+  console.log(`  Branch:      ${plan.branch}`);
+  console.log(`  Files:       ${plan.destFiles.join(", ")}`);
+  console.log(`  Title:       ${plan.title}`);
 }
 
 async function isIgnoredDestination(repoRoot: string, file: string): Promise<boolean> {
@@ -218,26 +286,36 @@ export async function runPublishCommand(
     throw new Error("The target repository has uncommitted changes; publish into a clean checkout");
   }
 
-  const tracked = await checkWorktreeIndex(plan.repoRoot, plan.files);
-  for (const file of plan.files) {
-    if (await isIgnoredDestination(plan.repoRoot, file)) {
+  await checkDestinationAncestors(plan.repoRoot, plan.dest);
+  const tracked = await checkWorktreeIndex(plan.repoRoot, plan.destFiles);
+  for (const destFile of plan.destFiles) {
+    if (await isIgnoredDestination(plan.repoRoot, destFile)) {
       throw new Error(
-        `Cannot publish ${JSON.stringify(file)}: the destination is ignored by Git. No files were copied.`
+        `Cannot publish ${JSON.stringify(destFile)}: the destination is ignored by Git. No files were copied.`
       );
     }
-    await checkDestinationType(join(plan.repoRoot, file), file, tracked.has(file));
-  }
-
-  await runGit(["switch", "-c", plan.branch], plan.repoRoot);
-  for (const file of plan.files) {
-    await copyFile(
-      join(plan.kitRoot, file),
-      join(plan.repoRoot, file),
-      tracked.has(file) ? 0 : constants.COPYFILE_EXCL
+    await checkDestinationType(
+      join(plan.repoRoot, ...destFile.split("/")),
+      destFile,
+      tracked.has(destFile)
     );
   }
 
-  await runGit(["--literal-pathspecs", "add", "--", ...plan.files], plan.repoRoot);
+  await runGit(["switch", "-c", plan.branch], plan.repoRoot);
+  if (plan.dest) {
+    await mkdir(join(plan.repoRoot, ...plan.dest.split("/")), { recursive: true });
+  }
+  for (let i = 0; i < plan.files.length; i++) {
+    const file = plan.files[i];
+    const destFile = plan.destFiles[i];
+    await copyFile(
+      join(plan.kitRoot, file),
+      join(plan.repoRoot, ...destFile.split("/")),
+      tracked.has(destFile) ? 0 : constants.COPYFILE_EXCL
+    );
+  }
+
+  await runGit(["--literal-pathspecs", "add", "--", ...plan.destFiles], plan.repoRoot);
   const staged = await runGit(["diff", "--cached", "--name-only"], plan.repoRoot);
   if (!staged) {
     console.log("No generated files changed; nothing to commit.");
@@ -245,7 +323,7 @@ export async function runPublishCommand(
   }
 
   await runGit(["commit", "-m", plan.title], plan.repoRoot);
-  console.log(`Committed ${plan.files.length} generated file(s) on ${plan.branch}.`);
+  console.log(`Committed ${plan.destFiles.length} generated file(s) on ${plan.branch}.`);
 
   if (!options.createPr) {
     console.log(`Push with: git -C ${plan.repoRoot} push -u origin ${plan.branch}`);

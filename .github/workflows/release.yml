@@ -73,19 +73,21 @@ jobs:
     runs-on: ubuntu-latest
     needs: test
     permissions:
-      contents: write
+      contents: read
       id-token: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # Omit registry-url so setup-node does not write an empty _authToken to
+      # .npmrc; npm >= 11.5.1 exchanges the GitHub Actions OIDC token directly
+      # via Trusted Publishing (configure workflow "release.yml" on npmjs.com).
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: "npm"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Install dependencies
         run: npm ci
@@ -95,8 +97,6 @@ jobs:
 
       - name: Publish to npm
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   github-release:
     name: Publish GitHub release archive

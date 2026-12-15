@@ -221,6 +221,8 @@ const DOCUMENT_DESCRIPTIONS: [string, string][] = [
   ["METRICS.md", "Codebase metrics & hotspots"],
   ["HEALTH.md", "Onboarding-readiness health check"],
   ["DIFF.md", "Version comparison"],
+  ["AGENTS.md", "Coding-agent context (AGENTS.md)"],
+  ["copilot-instructions.md", "GitHub Copilot instructions"],
 ];
 const ARTIFACT_DESCRIPTIONS: [string, string][] = [
   ["diagrams.mmd", "Mermaid diagrams"],
@@ -312,7 +314,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       repoSource = await resolveRepo(repoUrl, process.cwd(), options.branch || undefined);
       repoInfo = repoSource.repoInfo;
     } else {
-      repoInfo = parseGitHubUrl(repoUrl);
+      repoInfo = options.customHosts
+        ? parseGitHubUrl(repoUrl, { customHosts: options.customHosts })
+        : parseGitHubUrl(repoUrl);
     }
     const targetLabel = repoSource?.isLocal ? repoSource.path : repoInfo.fullName;
     if (!quiet) {
@@ -334,7 +338,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       repoPath = repoSource.path;
       progress.succeed(`Using local repository: ${repoPath}`);
     } else {
-      repoPath = await cloneRepository(repoInfo, options.branch, options.fullClone);
+      repoPath = options.auth
+        ? await cloneRepository(repoInfo, options.branch, options.fullClone, { allowAuth: true })
+        : await cloneRepository(repoInfo, options.branch, options.fullClone);
       progress.succeed(`Cloned ${repoInfo.fullName} (branch: ${repoInfo.branch})`);
     }
     runStats.cloneTime = Date.now() - cloneStart;

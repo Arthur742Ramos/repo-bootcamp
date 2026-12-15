@@ -44,6 +44,14 @@ export interface BootcampOptions {
   exclude?: string[];
   /** Restrict the scan to a sub-path of the repository (e.g. a single monorepo package). */
   subdir?: string;
+  /** Opt-in to allow Git credentials, SSH keys, and provider tokens when cloning private repos. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings (e.g. git.corp.example -> github). */
+  customHosts?: Record<string, RepoProvider>;
+  /** Skip LLM analysis and emit a deterministic onboarding kit from static analyzers only. */
+  noAi?: boolean;
+  /** Generate evidence-backed coding-agent context files (AGENTS.md and/or .github/copilot-instructions.md). */
+  agentInstructions?: "agents" | "copilot" | "both";
   optionSource?: Partial<
     Record<"audience" | "focus" | "maxFiles" | "model" | "style", "cli" | "default">
   >;
@@ -94,7 +102,7 @@ export interface AnalyzeRepoDependencies {
   createClient?: () => LlmClient | Promise<LlmClient>;
 }
 
-export type RepoProvider = "github" | "gitlab" | "bitbucket";
+export type RepoProvider = "github" | "gitlab" | "bitbucket" | "azure-devops";
 
 // Template style pack
 /** Available template style packs for output formatting. */
@@ -177,6 +185,8 @@ export interface RepoInfo {
   owner: string;
   repo: string;
   url: string;
+  /** Optional explicit clone URL (e.g. SSH) used only when CLI `--auth` is enabled. */
+  cloneUrl?: string;
   branch: string;
   fullName: string;
   provider?: RepoProvider;
