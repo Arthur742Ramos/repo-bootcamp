@@ -92,6 +92,21 @@ export function createFileExclusionMatcher(scanRoot: string, patterns: readonly 
 }
 
 /**
+ * An entry that vanished between listing and lstat is no longer part of the
+ * tree, so skipping it leaves the inventory accurate. Any other failure hides
+ * an entry (or a whole subtree) that still exists and must be reported.
+ */
+function reportEntryError(
+  path: string,
+  error: unknown,
+  onError?: (path: string, error: NodeJS.ErrnoException) => void
+): void {
+  const failure = error as NodeJS.ErrnoException;
+  if (failure?.code === "ENOENT") return;
+  if (onError) onError(path, failure);
+}
+
+/**
  * Walk one directory at a time, retaining at most maxFiles entries. Native
  * directory iteration closes its handle on exhaustion, failure, or early return;
  * queued directories are never opened after the limit has been reached.
@@ -137,7 +152,8 @@ export async function walkRepositoryFiles(
             // Older Windows Dirents can report junctions as directories. Validate
             // before retaining an entry as well as before opening queued trees.
             if (!(await lstat(join(scanRoot, path))).isDirectory()) continue;
-          } catch {
+          } catch (error) {
+            reportEntryError(path, error, onError);
             continue;
           }
           pending.push(path);
@@ -149,7 +165,8 @@ export async function walkRepositoryFiles(
             const metadata = await lstat(join(scanRoot, path));
             if (!metadata.isFile()) continue;
             size = metadata.size;
-          } catch {
+          } catch (error) {
+            reportEntryError(path, error, onError);
             continue;
           }
         }

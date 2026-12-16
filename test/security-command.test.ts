@@ -182,6 +182,37 @@ describe("runSecurityCommand", () => {
     expect(mockCleanup).toHaveBeenCalled();
   });
 
+  it("exposes an incomplete walk in JSON and fails the gate even with a passing score", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanWalkIncomplete: true });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { check: true, json: true, minScore: 0 })
+    ).rejects.toThrow("process.exit");
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({
+      scanTruncated: false,
+      scanWalkIncomplete: true,
+      score: 90,
+    });
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("warns about an incomplete walk in text mode and only fails with --check", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanWalkIncomplete: true });
+    await runSecurityCommand("https://github.com/test/repo", {});
+    expect(mockExit).not.toHaveBeenCalled();
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("could not be read");
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { check: true, minScore: 0 })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("reports a complete walk as such in JSON", async () => {
+    await runSecurityCommand("https://github.com/test/repo", { json: true });
+    expect(JSON.parse(String(logSpy.mock.calls[0][0])).scanWalkIncomplete).toBe(false);
+  });
+
   it("resolves and reports on a local path", async () => {
     resolveRepoMock.mockResolvedValue(localSource());
     await runSecurityCommand("./local-repo", {});

@@ -168,6 +168,7 @@ export async function runSecurityCommand(
         ...scanOpts,
       });
       const scanTruncated = scan.scanTruncated === true;
+      const scanWalkIncomplete = scan.scanWalkIncomplete === true;
       const packageJson = await readContainedFile(scanRoot, "package.json")
         .then((content) => JSON.parse(content) as Record<string, unknown>)
         .catch(() => undefined);
@@ -184,10 +185,10 @@ export async function runSecurityCommand(
           toolVersion: pkg.version,
           ...(subdir ? { subdir } : {}),
           scanTruncated,
-          scanWalkIncomplete: scan.scanWalkIncomplete === true,
+          scanWalkIncomplete,
         });
         console.log(JSON.stringify(sarif, null, 2));
-        if (scanTruncated || scan.scanWalkIncomplete || analysis.sourceFilesTruncated) {
+        if (scanTruncated || scanWalkIncomplete || analysis.sourceFilesTruncated) {
           console.error(
             chalk.red(
               "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."
@@ -202,6 +203,7 @@ export async function runSecurityCommand(
               repo: repoSource.repoInfo.fullName,
               filesScanned,
               scanTruncated,
+              scanWalkIncomplete,
               grade: getSecurityGrade(analysis.score, analysis.sourceFilesScanned),
               ...analysis,
             },
@@ -217,10 +219,17 @@ export async function runSecurityCommand(
             )
           );
         }
+        if (scanWalkIncomplete) {
+          console.log(
+            chalk.yellow(
+              "Partial report: some directories or files could not be read. The score is provisional; fix their permissions for a complete check."
+            )
+          );
+        }
         printReport(analysis, repoSource.repoInfo.fullName, filesScanned);
       }
 
-      if (opts.check && scanTruncated) return 1;
+      if (opts.check && (scanTruncated || scanWalkIncomplete)) return 1;
 
       if (opts.check && analysis.score < minScore) {
         if (!machineOutput) {

@@ -24,12 +24,14 @@ function validate(report) {
     if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 100) {
       throw new Error(`Invalid ${key} score.`);
     }
-    if (
-      (report.scanTruncated !== undefined && typeof report.scanTruncated !== "boolean") ||
-      (report.scanWalkIncomplete !== undefined && typeof report.scanWalkIncomplete !== "boolean")
-    ) {
-      throw new Error("Invalid scan completeness metadata.");
-    }
+  }
+  if (
+    (report.scanTruncated !== undefined && typeof report.scanTruncated !== "boolean") ||
+    (report.scanWalkIncomplete !== undefined && typeof report.scanWalkIncomplete !== "boolean") ||
+    (report.security?.sourceFilesTruncated !== undefined &&
+      typeof report.security.sourceFilesTruncated !== "boolean")
+  ) {
+    throw new Error("Invalid scan completeness metadata.");
   }
   if (!Array.isArray(report.health?.checks)) throw new Error("Missing health checks.");
   const checks = new Map();
@@ -47,20 +49,46 @@ function validate(report) {
   return checks;
 }
 
+/**
+ * Why a report's file inventory is partial, if it is. Ordinary scans sample a
+ * bounded number of source files for the security heuristic by design, so
+ * `security.sourceFilesTruncated` alone does not make the inventory partial.
+ */
+function incompleteness(report) {
+  const reasons = [];
+  if (report.scanTruncated === true) reasons.push("hit the file limit");
+  if (report.scanWalkIncomplete === true) reasons.push("could not read some directories or files");
+  return reasons.join(" and ");
+}
+
+function scope(report) {
+  const metadata = report.metadata;
+  if (!metadata || typeof metadata !== "object") return undefined;
+  const exclude = Array.isArray(metadata.scope?.exclude) ? [...metadata.scope.exclude].sort() : [];
+  return JSON.stringify([metadata.maxFiles, metadata.scope?.subdir ?? null, exclude]);
+}
+
+function skipped(reason) {
+  return ["## Onboarding impact", "", `Comparison skipped: ${reason}`, ""].join("\n");
+}
+
 function summary(base, head) {
   const baseChecks = validate(base);
   const headChecks = validate(head);
-  const incomplete = (report) =>
-    report.scanTruncated === true ||
-    report.scanWalkIncomplete === true ||
-    report.security?.sourceFilesTruncated === true;
-  if (incomplete(base) || incomplete(head)) {
-    return [
-      "## Onboarding impact",
-      "",
-      "Comparison skipped because the base or pull-request scan was incomplete.",
-      "",
-    ].join("\n");
+  const partial = [
+    ["base", incompleteness(base)],
+    ["pull-request", incompleteness(head)],
+  ].filter(([, reason]) => reason);
+  if (partial.length > 0) {
+    return skipped(
+      partial.map(([name, reason]) => `the ${name} scan ${reason}`).join("; ") +
+        ". Scores from partial scans would reflect different file sets, not repository changes."
+    );
+  }
+  const baseScope = scope(base);
+  const headScope = scope(head);
+  if (baseScope !== undefined && headScope !== undefined && baseScope !== headScope) {
+    return skipped("the base and pull-request scans used different file limits or scopes.");
   }
   if (
     baseChecks.size !== headChecks.size ||
@@ -72,7 +100,9 @@ function summary(base, head) {
   const lines = [
     "## Onboarding impact",
     "",
-    "Both revisions were scanned with the pull request's analyzer (up to 500 entries each).",
+    `Both revisions were scanned with the pull request's analyzer (up to ${
+      Number.isSafeInteger(head.metadata?.maxFiles) ? head.metadata.maxFiles : 500
+    } entries each).`,
     "",
     "| Measure | Base | PR | Change | Direction |",
     "| --- | ---: | ---: | ---: | --- |",
@@ -102,9 +132,17 @@ function summary(base, head) {
   lines.push(
     "",
     `Files scanned: base ${base.filesScanned}, PR ${head.filesScanned}.`,
-    "Scores are deterministic heuristics; the security score is not a security audit.",
-    ""
+    "Scores are deterministic heuristics; the security score is not a security audit."
   );
+  if (
+    base.security?.sourceFilesTruncated === true ||
+    head.security?.sourceFilesTruncated === true
+  ) {
+    lines.push(
+      "The security heuristic reads a bounded sample of source files, so part of its change may come from which files were sampled."
+    );
+  }
+  lines.push("");
   return lines.join("\n");
 }
 

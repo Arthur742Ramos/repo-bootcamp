@@ -19,6 +19,8 @@ export interface ScanSnapshot {
   repo: string;
   filesScanned: number;
   scanTruncated?: boolean;
+  /** True when a directory or entry could not be read during the file walk. */
+  scanWalkIncomplete?: boolean;
   scores: Record<ScanMeasure, { score: number }>;
   health: { checks: { id: string; label: string; status: HealthStatus }[] };
 }
@@ -51,6 +53,23 @@ function status(value: unknown): value is HealthStatus {
   return value === "pass" || value === "warn" || value === "fail";
 }
 
+/**
+ * Compare scan scopes structurally. Exclusions are a set, so their order is
+ * irrelevant. A report without a well-formed scope cannot show which files it
+ * covered, so it never matches, not even an unscoped run.
+ */
+function sameScope(actual: unknown, expected: ScanMetadata["scope"]): boolean {
+  if (!record(actual) || !Array.isArray(actual.exclude)) return false;
+  if (actual.subdir !== undefined && (typeof actual.subdir !== "string" || !actual.subdir)) {
+    return false;
+  }
+  if (actual.exclude.some((glob) => typeof glob !== "string")) return false;
+  if (actual.subdir !== expected.subdir) return false;
+  const exclude = new Set(actual.exclude as string[]);
+  const wanted = new Set(expected.exclude);
+  return exclude.size === wanted.size && [...wanted].every((glob) => exclude.has(glob));
+}
+
 /** Retain only the comparison contract; never trust an arbitrary parsed object. */
 export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanSnapshot {
   if (!record(value) || !record(value.metadata)) {
@@ -61,7 +80,7 @@ export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanS
     metadata.schemaVersion !== expected.schemaVersion ||
     metadata.analyzerVersion !== expected.analyzerVersion ||
     metadata.maxFiles !== expected.maxFiles ||
-    JSON.stringify(metadata.scope) !== JSON.stringify(expected.scope)
+    !sameScope(metadata.scope, expected.scope)
   ) {
     throw new Error(
       "Baseline is incompatible: schema version, analyzer version, max-files and scan scope must match. Regenerate the baseline with this analyzer and scan scope."
@@ -74,6 +93,7 @@ export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanS
     (value.filesScanned as number) < 0 ||
     (value.filesScanned as number) > expected.maxFiles ||
     (value.scanTruncated !== undefined && typeof value.scanTruncated !== "boolean") ||
+    (value.scanWalkIncomplete !== undefined && typeof value.scanWalkIncomplete !== "boolean") ||
     !record(value.scores) ||
     !record(value.health) ||
     !Array.isArray(value.health.checks)
@@ -82,12 +102,14 @@ export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanS
   }
   // Legacy reports below the limit are still usable. At the limit they cannot
   // distinguish an exact fit from a scan that silently discarded files.
+  // A walk that could not read part of the tree is as partial as a truncated one.
   if (
     value.scanTruncated === true ||
+    value.scanWalkIncomplete === true ||
     (value.scanTruncated === undefined && value.filesScanned === expected.maxFiles)
   ) {
     throw new Error(
-      "Baseline scan may be incomplete. Regenerate it with a limit that covers the repository."
+      "Baseline scan may be incomplete. Regenerate it with a limit that covers the repository and with every directory readable."
     );
   }
   const scores = {} as ScanSnapshot["scores"];

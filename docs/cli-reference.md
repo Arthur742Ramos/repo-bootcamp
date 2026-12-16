@@ -206,12 +206,16 @@ accepts finite values from 0 to 100 (default 0). Use `--min-score 0` when only t
 regression gate is wanted.
 
 JSON reports include `metadata` (schema version, analyzer release version, scan
-limit) and `scanTruncated`. If the scan omits files because of `--max-files`,
-scores are provisional, `--check` exits nonzero, and a requested baseline
-comparison exits nonzero without reporting deltas. Exactly reaching the limit
-does not count as truncation if no files were omitted. Raise the limit for both
-scans and regenerate the baseline if necessary. Legacy snapshots at the limit
-without `scanTruncated` cannot establish completeness and are rejected.
+limit and scan scope: the normalized `--subdir` and the set of `--exclude`
+patterns), `scanTruncated` and `scanWalkIncomplete`. If the scan omits files
+because of `--max-files` (`scanTruncated`) or because a directory or file could
+not be read (`scanWalkIncomplete`), scores are provisional, `--check` exits
+nonzero, and a requested baseline comparison exits nonzero without reporting
+deltas. Exactly reaching the limit does not count as truncation if no files were
+omitted. Raise the limit or fix the permissions for both scans and regenerate the
+baseline if necessary. Baselines marked truncated or incomplete are rejected, as
+are legacy snapshots at the limit without `scanTruncated`, which cannot establish
+completeness.
 
 A completed baseline comparison adds `comparison`. Each compared score has
 `before`, `after`, signed `delta`, nonnegative `regression` and
@@ -219,8 +223,11 @@ A completed baseline comparison adds `comparison`. Each compared score has
 absolute floor. `comparison.readinessRegressed` reports whether any readiness
 check worsened, whether or not the readiness gate is enabled. Baselines must
 be regular UTF-8 JSON files no larger than 8 MiB,
-produced by the same analyzer release with the same `--max-files` setting and health
-check catalog. Old reports without metadata, malformed files and incompatible
+produced by the same analyzer release with the same `--max-files` setting, scan
+scope and health check catalog. A baseline for `--subdir packages/a` or one set of
+exclusions is rejected for a run with another subdirectory or exclusion set; the
+order of `--exclude` patterns does not matter. Schema version 1 baselines did not
+record a scope, so they are rejected even for an unscoped run. Old reports without metadata, malformed files and incompatible
 baselines are rejected rather than silently compared. Regenerate baselines after
 upgrading or modifying the analyzer, including unpublished changes that retain
 the same package version.
@@ -239,6 +246,10 @@ deterministic `scan` dashboard on every push and pull request, fails when the
 minimum score is missed, and uploads the machine-readable report as an artifact.
 For pull requests it also summarizes base-to-PR score and readiness-check
 changes in the Actions job summary, using the PR's analyzer for both revisions.
+The summary skips the comparison, and says why, when either scan hit the file
+limit, could not read part of the tree, or used a different file limit or scope.
+The security heuristic's usual bounded sample of source files does not skip it;
+the summary notes that sampling can affect the security change.
 The bounded scores are heuristics, not an audit. It does not require a Copilot
 token or make an AI call and needs no pull-request write permission.
 
@@ -340,7 +351,10 @@ starts a server. A server framework used only in tests does not count, and JSON
 reports this as `servesHttp`.
 
 When the scan exceeds `--max-files`, the score is provisional and JSON sets
-`scanTruncated` to `true`. Increase the file cap before relying on the report.
+`scanTruncated` to `true`. When a directory or file could not be read, the
+report warns, the score is provisional and JSON sets `scanWalkIncomplete` to
+`true`. Either way `--check` exits nonzero. Increase the file cap or fix the
+permissions before relying on the report.
 
 ### Dependency Report
 

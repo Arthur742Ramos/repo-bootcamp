@@ -204,12 +204,18 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
   let baseline: ScanSnapshot | undefined;
   try {
     normalizeScanScope(normalizedScope);
+    // Spelling variants such as "packages//a/./b" name the same directory, and
+    // "." is the repository root, so they must record the same baseline scope.
+    const subdir = (normalizedScope.subdir ?? "")
+      .split("/")
+      .filter((segment) => segment && segment !== ".")
+      .join("/");
     metadata = {
       schemaVersion: SCAN_SCHEMA_VERSION,
       analyzerVersion: pkg.version,
       maxFiles,
       scope: {
-        ...(normalizedScope.subdir ? { subdir: normalizedScope.subdir } : {}),
+        ...(subdir ? { subdir } : {}),
         exclude: [...new Set(normalizedScope.exclude ?? [])].sort((a, b) => a.localeCompare(b)),
       },
     };
@@ -263,6 +269,9 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
         ...scanOpts,
       });
       const scanTruncated = scan.scanTruncated === true;
+      const scanWalkIncomplete = scan.scanWalkIncomplete === true;
+      // Either way some eligible files were not analyzed, so scores are partial.
+      const scanPartial = scanTruncated || scanWalkIncomplete;
       const packageJson = await readContainedFile(scanRoot, "package.json")
         .then((content) => JSON.parse(content) as Record<string, unknown>)
         .catch(() => undefined);
@@ -295,7 +304,7 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
         repo: repoSource.repoInfo.fullName,
         filesScanned,
         scanTruncated,
-        scanWalkIncomplete: scan.scanWalkIncomplete === true,
+        scanWalkIncomplete,
         scores: {
           health: { score: health.score, grade: health.grade },
           metrics: { score: metrics.approachability.score, grade: metrics.approachability.grade },
@@ -312,7 +321,7 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
         onboardingRisk: radar.onboardingRisk,
       };
       const comparison =
-        baseline && !scanTruncated
+        baseline && !scanPartial
           ? compareScanSnapshots(baseline, report, opts.maxRegression ?? 0)
           : undefined;
       if (format === "sarif") {
@@ -320,10 +329,10 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
           toolVersion: pkg.version,
           ...(subdir ? { subdir } : {}),
           scanTruncated,
-          scanWalkIncomplete: scan.scanWalkIncomplete === true,
+          scanWalkIncomplete,
         });
         console.log(JSON.stringify(sarif, null, 2));
-        if (scanTruncated || scan.scanWalkIncomplete || security.sourceFilesTruncated) {
+        if (scanPartial || security.sourceFilesTruncated) {
           console.error(
             chalk.red(
               "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."
@@ -341,12 +350,21 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
               "Scan hit --max-files. Scores are provisional; raise the limit for a complete scan."
             )
           );
-          if (baseline) console.error(chalk.yellow("Baseline comparison was not performed."));
+        }
+        if (scanWalkIncomplete) {
+          console.error(
+            chalk.yellow(
+              "Some directories or files could not be read. Scores are provisional; fix their permissions for a complete scan."
+            )
+          );
+        }
+        if (scanPartial && baseline) {
+          console.error(chalk.yellow("Baseline comparison was not performed."));
         }
         if (comparison) console.log(formatScanComparison(comparison));
       }
 
-      if (scanTruncated && (opts.check || baseline)) return 1;
+      if (scanPartial && (opts.check || baseline)) return 1;
 
       const scoreRegressed = opts.check && comparison?.regressed;
       const readinessRegressed = opts.checkReadiness && comparison?.readinessRegressed;
