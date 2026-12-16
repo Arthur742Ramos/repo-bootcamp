@@ -939,6 +939,8 @@ A manager-only exception applies when the explicitly supplied outer repository d
 
 All standalone analysis commands accept `--subdir <path>`, `--exclude <globs...>` (where applicable), `--auth`, and `--host-provider <host=provider>`.
 
+With `--auth`, provider tokens from the environment are sent only to the host they belong to: `GITHUB_TOKEN`/`GH_TOKEN` to `github.com`, `GH_ENTERPRISE_TOKEN`/`GITHUB_ENTERPRISE_TOKEN` to the host named in `GH_HOST`, `GITLAB_TOKEN` to `gitlab.com` or `GITLAB_HOST`, and `AZURE_DEVOPS_EXT_GIT_PAT`/`SYSTEM_ACCESSTOKEN` to `dev.azure.com`. Other self-hosted servers use your Git credential helpers or SSH keys. Built-in hosts are always cloned over `https://`.
+
 | Command                        | Description                                                                                                                        |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `bootcamp docs <repo>`         | Analyze documentation drift (`--check`, local `--fix`, `--subdir`)                                                                 |

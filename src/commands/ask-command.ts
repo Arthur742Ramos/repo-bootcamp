@@ -1,7 +1,7 @@
 import chalk from "chalk";
 
 import { parseGitHubUrl } from "../ingest.js";
-import { loadConfig } from "../plugins.js";
+import { loadDataConfig } from "../plugins.js";
 import { quickAsk, runInteractiveMode } from "../interactive.js";
 import { isLocalPath, resolveRepo, type RepoSource } from "../repo-resolver.js";
 import {
@@ -50,7 +50,8 @@ export async function runAskCommand(
   let repoSource: RepoSource | null = null;
   const useLocalRepo = Boolean(options.noClone || isLocalPath(repoUrl));
   try {
-    const configuredHosts = await loadConfig();
+    // Only host mappings are needed here; read them without executing JS/TS config.
+    const { config: configuredHosts } = await loadDataConfig();
     const customHosts = { ...configuredHosts?.hosts, ...options.customHosts };
     if (useLocalRepo) {
       if (!isLocalPath(repoUrl)) {

@@ -10,6 +10,8 @@ Scaffold a starter config in your project root with `bootcamp init`. Supported f
 
 Option precedence: **explicit CLI flag > config `defaults` > built-in defaults**.
 
+JS/TS config files run code, so only the full generate command (`bootcamp <url>`) imports them. Standalone report commands (`scan`, `security`, `deps`, and the rest), `bootcamp ask`, and the read-only `bootcamp mcp` tools often run on untrusted checkouts, such as CI on pull requests, so they read only data config (JSON, YAML, `.bootcamprc`, or the `package.json` key) and never import `.js`/`.ts` config. Put `hosts` in a data config file, or pass `--host-provider`, when those commands need it. When a JS/TS config is present, `repo_facts` in `bootcamp mcp` skips cached model facts instead of guessing the config that produced them.
+
 ```ts
 export default {
   defaults: {

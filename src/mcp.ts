@@ -13,8 +13,12 @@ import pkg from "../package.json" with { type: "json" };
 
 import { generateAgentInstructions } from "./agent-instructions.js";
 import { readCache } from "./cache.js";
-import { createFactsCacheGenerationOptions } from "./services/analysis-orchestration.js";
+import {
+  createFactsCacheGenerationOptions,
+  withCheckedPaths,
+} from "./services/analysis-orchestration.js";
 import { resolveRunConfiguration } from "./services/config-resolution.js";
+import { loadDataConfig } from "./plugins.js";
 import { resolveScopedPackageManager } from "./scoped-package-manager.js";
 import { ownersForPath, parseCodeowners } from "./commands/owners-command.js";
 import { resolveCommandScanScope } from "./commands/_shared.js";
@@ -31,10 +35,23 @@ import { getRepoNameFromPath, isGitRepo, resolveLocalPath } from "./repo-resolve
 import { analyzeSecurityPatterns, getSecurityGrade } from "./security.js";
 import { scanRepositoryFiles } from "./services/clone-service.js";
 import { discoverTasks, suggestGettingStarted } from "./tasks.js";
-import type { BootcampOptions, RepoInfo } from "./types.js";
+import type { BootcampOptions, RepoFacts, RepoInfo } from "./types.js";
 import { finiteOr, isPathInsideDir } from "./utils.js";
 
-const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
+/** MCP protocol revisions this server implements, newest first. */
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"] as const;
+const DEFAULT_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
+
+/**
+ * Pick the protocol version to answer `initialize` with: the client's requested
+ * version when this server implements it, otherwise the newest one it does so
+ * the client can decide whether to continue.
+ */
+export function negotiateProtocolVersion(requested: string | undefined): string {
+  return requested && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
+    ? requested
+    : DEFAULT_PROTOCOL_VERSION;
+}
 const CODEOWNERS_LOCATIONS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] as const;
 
 export interface McpServerOptions {
@@ -105,6 +122,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
       properties: {
         path: COMMON_REPO_PROPERTIES.path,
         subdir: COMMON_REPO_PROPERTIES.subdir,
+        exclude: COMMON_REPO_PROPERTIES.exclude,
       },
     },
     annotations: { readOnlyHint: true },
@@ -268,6 +286,65 @@ async function resolveTargetRepo(
   return { repoRoot, repoInfo };
 }
 
+/**
+ * Look up facts a previous `bootcamp` generate run cached for this commit.
+ *
+ * The cache key depends on run configuration, but this read-only tool never
+ * executes repository-controlled JS/TS configuration: only data configuration
+ * is read, and when an executable config would apply the cache is skipped
+ * rather than guessing its identity. Cached facts are the model's answer, so
+ * their paths are re-verified against the checkout before they are returned.
+ */
+async function readCachedFactsForMcp(params: {
+  repoRoot: string;
+  scanRoot: string;
+  repoInfo: RepoInfo;
+  scanOpts: { subdir?: string; exclude?: string[] } | undefined;
+  subdir: string | undefined;
+  exclude: string[] | undefined;
+  explicitMaxFiles: number | undefined;
+}): Promise<RepoFacts | null> {
+  const { repoRoot, scanRoot, repoInfo, scanOpts, explicitMaxFiles } = params;
+  if (!repoInfo.commitSha) return null;
+  const dataConfig = await loadDataConfig();
+  if (dataConfig.skippedExecutable) return null;
+  const cacheOptions: BootcampOptions = {
+    branch: "",
+    focus: "all",
+    audience: "all",
+    output: "",
+    format: "markdown",
+    maxFiles: explicitMaxFiles ?? 200,
+    noClone: true,
+    verbose: false,
+    quiet: true,
+    fast: false,
+    subdir: params.subdir,
+    exclude: params.exclude,
+    optionSource: {
+      focus: "default",
+      audience: "default",
+      maxFiles: explicitMaxFiles === undefined ? "default" : "cli",
+      model: "default",
+      style: "default",
+    },
+  };
+  const configuration = await resolveRunConfiguration(cacheOptions, {
+    config: dataConfig.config,
+  });
+  // Scan after configuration so a configured maxFiles default shapes both the
+  // inventory and the cache key, exactly as a generate run would.
+  const cacheScan = await scanRepositoryFiles(repoRoot, cacheOptions.maxFiles, scanOpts);
+  const generationOptions = createFactsCacheGenerationOptions(
+    scanRoot,
+    cacheScan,
+    cacheOptions,
+    configuration.styleConfig
+  );
+  const cached = await readCache(repoInfo.fullName, repoInfo.commitSha, generationOptions);
+  return cached ? withCheckedPaths(cached, scanRoot, cacheScan) : null;
+}
+
 async function executeMcpTool(
   name: string,
   rawArgs: Record<string, unknown>,
@@ -333,7 +410,10 @@ async function executeMcpTool(
     }
 
     case "repo_deps": {
-      const deps = await extractDependencies(scanRoot, { repositoryRoot: repoRoot });
+      const deps = await extractDependencies(scanRoot, {
+        repositoryRoot: repoRoot,
+        ...(normalizedExclude ? { exclude: normalizedExclude } : {}),
+      });
       return { repo: repoInfo.fullName, dependencies: deps };
     }
 
@@ -480,38 +560,17 @@ async function executeMcpTool(
 
     case "repo_facts": {
       const scan = await scanRepositoryFiles(repoRoot, maxFiles, scanOpts);
-      const cacheScan = await scanRepositoryFiles(repoRoot, 200, scanOpts);
-      const cacheOptions: BootcampOptions = {
-        branch: "",
-        focus: "all",
-        audience: "all",
-        output: "",
-        format: "markdown",
-        maxFiles: 200,
-        noClone: true,
-        verbose: false,
-        quiet: true,
-        fast: false,
+      const cached = await readCachedFactsForMcp({
+        repoRoot,
+        scanRoot,
+        repoInfo,
+        scanOpts,
         subdir: scanOpts?.subdir,
         exclude: normalizedExclude,
-        optionSource: {
-          focus: "default",
-          audience: "default",
-          maxFiles: "default",
-          model: "default",
-          style: "default",
-        },
-      };
-      const configuration = await resolveRunConfiguration(cacheOptions);
-      const generationOptions = createFactsCacheGenerationOptions(
-        scanRoot,
-        cacheScan,
-        cacheOptions,
-        configuration.styleConfig
-      );
-      const cached = repoInfo.commitSha
-        ? await readCache(repoInfo.fullName, repoInfo.commitSha, generationOptions)
-        : null;
+        // Only an explicit request overrides the generate default (200) that
+        // the cache key was written with; the MCP default (500) does not.
+        explicitMaxFiles: rawArgs.maxFiles === undefined ? undefined : maxFiles,
+      });
       const facts = cached ?? buildDeterministicRepoFacts(repoInfo, scan);
       const includeAgents = rawArgs.includeAgentInstructions === true;
       return {
@@ -592,7 +651,7 @@ export async function handleMcpMessage(
 
   switch (req.method) {
     case "initialize": {
-      const protocolVersion = asString(params.protocolVersion) ?? DEFAULT_PROTOCOL_VERSION;
+      const protocolVersion = negotiateProtocolVersion(asString(params.protocolVersion));
       return {
         jsonrpc: "2.0",
         id,

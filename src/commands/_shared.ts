@@ -1,10 +1,11 @@
 import chalk from "chalk";
+import { realpath } from "fs/promises";
 import { relative, sep } from "path";
 
 import { resolveRepo, type RepoSource } from "../repo-resolver.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
 import { resolveScanRoot } from "../services/scan-scope.js";
-import { loadConfig } from "../plugins.js";
+import { loadDataConfig } from "../plugins.js";
 import type { RepoProvider } from "../types.js";
 
 /** Scan-scoping options shared across standalone report commands. */
@@ -38,8 +39,13 @@ export async function resolveCommandScanScope(
   };
   normalizeScanScope(scope);
   const scanRoot = scope.subdir ? await resolveScanRoot(repoRoot, scope.subdir) : repoRoot;
+  // `resolveScanRoot` returns a canonical (symlink-free) path, so compare it
+  // against the canonical repository root too; otherwise a symlinked checkout
+  // yields a prefix like `../physical-repo/packages/app`.
   const canonicalSubdir = scope.subdir
-    ? relative(repoRoot, scanRoot).split(sep).join("/")
+    ? relative(await realpath(repoRoot), scanRoot)
+        .split(sep)
+        .join("/")
     : undefined;
   const scanOpts =
     scope.subdir || scope.exclude
@@ -99,7 +105,10 @@ export async function withResolvedRepo(
 ): Promise<void> {
   let repoSource: RepoSource;
   try {
-    const config = await loadConfig();
+    // Report commands are deterministic and often run on untrusted checkouts
+    // (CI on pull requests), so only data configuration is read here: a
+    // repository's bootcamp.config.js/.ts is never imported by these paths.
+    const { config } = await loadDataConfig();
     const customHosts = { ...config?.hosts, ...opts.customHosts };
     const resolveOpts =
       opts.auth || Object.keys(customHosts).length > 0
