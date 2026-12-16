@@ -53,7 +53,7 @@ beforeAll(async () => {
   const head = git(repo, ["rev-parse", "HEAD"]);
   git(repo, ["checkout", "main"]);
   git(root, ["clone", "--bare", repo, bare]);
-  git(bare, ["update-ref", "refs/pull/1/head", head]);
+  git(root, ["--git-dir", bare, "update-ref", "refs/pull/1/head", head]);
   const response = join(root, "answer.txt");
   await writeFile(response, "Owned saved answer.");
   server = createServer((_req, res) => {

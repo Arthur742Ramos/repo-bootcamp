@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { analyzeFrameworkDocs, analyzeVersionMismatches } from "../src/docs-analyzer.js";
 import { updateVersionNumbers } from "../src/docs-fixer.js";
 import { tmpdir } from "node:os";
@@ -133,9 +133,13 @@ describe("implicit manifest containment", () => {
     ];
     expect((await updateVersionNumbers(repo, mismatches)).success).toBe(false);
     expect(await readFile(outside, "utf8")).toBe(bytes);
-    // Case variants are the same entry on Windows; replace the refused link
-    // for the legitimate control there, while Linux exercises fallback order.
-    if (process.platform === "win32") await rm(join(repo, "README.md"));
+    // Some volumes alias case variants; replace the refused link only when
+    // it aliases the fallback. Case-sensitive volumes retain fallback order.
+    const alias = await lstat(join(repo, "readme.md")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (alias) await rm(join(repo, "README.md"));
     await writeFile(join(repo, "readme.md"), "# Inside fixture\nNode.js 18\n");
     expect((await updateVersionNumbers(repo, mismatches)).success).toBe(true);
     expect(await readFile(join(repo, "readme.md"), "utf8")).toContain("Node.js 24");

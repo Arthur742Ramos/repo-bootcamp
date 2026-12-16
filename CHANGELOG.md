@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 No unreleased changes yet.
 
+## [2.1.0] - 2026-12-16
+
+### Added
+
+- Add offline onboarding kits (`--no-ai`), coding-agent instruction generation, and a local stdio MCP server for deterministic repository tools.
+- Add SARIF 2.1.0 security output and a composite GitHub Action for onboarding gates, security reports, and pull-request impact summaries.
+- Support opt-in Git authentication and self-hosted GitHub, GitLab, Bitbucket, and Azure DevOps repositories.
+- Extend dependency extraction to .NET/NuGet, Maven, and Gradle, and expose the typed web client.
+- Add a security reporting policy, code of conduct, and default code ownership.
+
+### Changed
+
+- Migrate to `@microsoft/copilot-sdk` 2.x; keep a separate runtime process and expose only the bounded repository tools to the model.
+- Move the major GitHub Action tag automatically after stable GitHub releases; use npm Trusted Publishing for package releases.
+
+### Fixed
+
+- Reject explicitly empty impact targets and keep unverified model-supplied paths out of generated facts.
+- Fit security and onboarding health guidance to the repository type and select available Claude models from the account.
+- Make Git, filesystem, and Zsh completion tests portable and add macOS unit CI.
+
 ## [2.0.0] - 2026-11-10
 
 ### Added
@@ -335,7 +356,8 @@ No unreleased changes yet.
   - Beautiful CLI output with progress indicators
   - Streaming responses during analysis
 
-[Unreleased]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Arthur742Ramos/repo-bootcamp/releases/tag/v2.0.0
 [1.1.1]: https://github.com/Arthur742Ramos/repo-bootcamp/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Arthur742Ramos/repo-bootcamp/releases/tag/v1.1.0

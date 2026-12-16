@@ -3,7 +3,7 @@
  * Repo Bootcamp Generator
  *
  * Turn any public repository into a "Day 1 onboarding kit"
- * using the GitHub Copilot SDK for intelligent agentic analysis.
+ * using the Microsoft Copilot SDK for intelligent agentic analysis.
  *
  * Usage:
  *   bootcamp https://github.com/owner/repo
@@ -543,7 +543,7 @@ function registerScanCommand(config: {
 program
   .name("bootcamp")
   .description(
-    "Turn any public GitHub/GitLab/Bitbucket repository into a Day 1 onboarding kit using GitHub Copilot SDK"
+    "Turn any public GitHub/GitLab/Bitbucket repository into a Day 1 onboarding kit using Microsoft Copilot SDK"
   )
   .version(VERSION);
 

@@ -4,8 +4,8 @@
  * Provides agentic tools that the model can use to explore the repository.
  */
 
-import { defineTool } from "@github/copilot-sdk";
-import type { Tool } from "@github/copilot-sdk";
+import { defineTool } from "@microsoft/copilot-sdk";
+import type { Tool } from "@microsoft/copilot-sdk";
 import { readFile, readdir, realpath, stat } from "fs/promises";
 import { isAbsolute, join, relative, resolve } from "path";
 import { execFile } from "child_process";
@@ -76,6 +76,8 @@ function createReadFileTool(context: ToolContext): Tool<ReadFileToolArgs> {
   return defineTool("read_file", {
     description:
       "Read the contents of a file from the repository. Use this to examine source code, configuration files, and documentation.",
+    skipPermission: true,
+    defer: "never",
     parameters: {
       type: "object",
       properties: {
@@ -135,6 +137,8 @@ function createListFilesTool(context: ToolContext): Tool<ListFilesToolArgs> {
   return defineTool("list_files", {
     description:
       "List files and directories in a path. Use this to explore the repository structure.",
+    skipPermission: true,
+    defer: "never",
     parameters: {
       type: "object",
       properties: {
@@ -223,6 +227,8 @@ function createSearchTool(context: ToolContext): Tool<SearchToolArgs> {
   return defineTool("search", {
     description:
       "Search for a pattern in repository files using ripgrep. Use this to find specific code patterns, function definitions, imports, etc.",
+    skipPermission: true,
+    defer: "never",
     parameters: {
       type: "object",
       properties: {
@@ -323,6 +329,8 @@ function createRepoMetadataTool(context: ToolContext): Tool<RepoMetadataToolArgs
   return defineTool("get_repo_metadata", {
     description:
       "Get metadata about the repository including detected stack, available commands, and file statistics.",
+    skipPermission: true,
+    defer: "never",
     parameters: {
       type: "object",
       properties: {},

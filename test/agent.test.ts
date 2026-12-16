@@ -14,18 +14,20 @@ const { sharedMockSession, sharedMockClient } = vi.hoisted(() => {
 
   const sharedMockClient = {
     createSession: vi.fn().mockResolvedValue(sharedMockSession),
+    start: vi.fn().mockResolvedValue(undefined),
+    listModels: vi.fn().mockResolvedValue([]),
     stop: vi.fn().mockResolvedValue([]),
   };
 
   return { sharedMockSession, sharedMockClient };
 });
 
-// Mock the @github/copilot-sdk module
-vi.mock("@github/copilot-sdk", () => {
+vi.mock("@microsoft/copilot-sdk", () => {
   return {
     CopilotClient: vi.fn(function () {
       return sharedMockClient;
     }),
+    RuntimeConnection: { forSpawnedStdio: () => ({ kind: "spawned-stdio" }) },
     defineTool: vi.fn((name: string, config: any) => ({ name, ...config })),
   };
 });
@@ -64,8 +66,10 @@ vi.mock("fs", async () => {
 });
 
 import type { RepoInfo, ScanResult, BootcampOptions } from "../src/types.js";
+import { CopilotClient } from "@microsoft/copilot-sdk";
 import {
   analyzeRepo,
+  createDefaultLlmClient,
   readCustomPrompt,
   formatCustomPromptSection,
   PREFERRED_MODELS,
@@ -266,6 +270,38 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+});
+
+it("adapts the public session options to SDK v2 and limits tools to the repository tools", async () => {
+  const client = await createDefaultLlmClient();
+  const tool = { name: "read_file", handler: vi.fn() };
+  await client.createSession({
+    model: "claude-sonnet-4.6",
+    streaming: true,
+    systemMessage: { content: "repo prompt" },
+    tools: [tool],
+  });
+  await client.createSession({});
+  expect(CopilotClient).toHaveBeenCalledWith({
+    mode: "coding-agent",
+    runtime: { kind: "spawned-stdio" },
+  });
+  expect(sharedMockClient.createSession).toHaveBeenNthCalledWith(1, {
+    model: "claude-sonnet-4.6",
+    systemMessage: { content: "repo prompt" },
+    events: { streaming: true },
+    tools: { definitions: [tool], availableTools: ["custom:*"] },
+  });
+  expect(sharedMockClient.createSession).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ tools: { availableTools: [] } })
+  );
+  await client.start?.();
+  await client.listModels?.();
+  await client.stop();
+  expect(sharedMockClient.start).toHaveBeenCalledOnce();
+  expect(sharedMockClient.listModels).toHaveBeenCalledOnce();
+  expect(sharedMockClient.stop).toHaveBeenCalledOnce();
 });
 
 // ─── Model discovery ────────────────────────────────────────────────────────
@@ -553,9 +589,9 @@ describe("standard mode (with tools)", () => {
     await analyzeRepo("/tmp/repo", makeMockRepoInfo(), makeMockScanResult(), makeMockOptions());
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    expect(sessionConfig.tools).toBeDefined();
-    expect(sessionConfig.tools.length).toBe(4);
-    expect(sessionConfig.tools.map((t: any) => t.name)).toEqual([
+    expect(sessionConfig.tools.definitions).toBeDefined();
+    expect(sessionConfig.tools.definitions.length).toBe(4);
+    expect(sessionConfig.tools.definitions.map((t: any) => t.name)).toEqual([
       "read_file",
       "list_files",
       "search",
@@ -961,7 +997,8 @@ describe("fast mode", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    expect(sessionConfig.tools).toBeUndefined();
+    expect(sessionConfig.tools.definitions).toBeUndefined();
+    expect(sessionConfig.tools.availableTools).toEqual([]);
   });
 
   it("returns valid facts in fast mode", async () => {
@@ -1173,7 +1210,7 @@ describe("tool dispatching", () => {
     await analyzeRepo("/tmp/repo", makeMockRepoInfo(), makeMockScanResult(), makeMockOptions());
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    const toolNames = sessionConfig.tools.map((t: any) => t.name);
+    const toolNames = sessionConfig.tools.definitions.map((t: any) => t.name);
     expect(toolNames).toContain("read_file");
     expect(toolNames).toContain("list_files");
     expect(toolNames).toContain("search");
@@ -1192,7 +1229,7 @@ describe("tool dispatching", () => {
     let capturedTools: any[] = [];
     const origCreateSession = sharedMockClient.createSession;
     sharedMockClient.createSession.mockImplementation(async (config: any) => {
-      capturedTools = config.tools || [];
+      capturedTools = config.tools?.definitions || [];
       return mockSession;
     });
 
@@ -1234,7 +1271,7 @@ describe("tool dispatching", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    const readFileTool = sessionConfig.tools.find((t: any) => t.name === "read_file");
+    const readFileTool = sessionConfig.tools.definitions.find((t: any) => t.name === "read_file");
 
     await readFileTool.handler({ path: "README.md", maxLines: 1 });
 
@@ -1253,7 +1290,7 @@ describe("tool dispatching", () => {
     };
 
     sharedMockClient.createSession.mockImplementation(async (config: any) => {
-      capturedTools = config.tools || [];
+      capturedTools = config.tools?.definitions || [];
       return mockSession;
     });
 
@@ -1649,7 +1686,7 @@ describe("onToolResult verbose logging", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    const readFileTool = sessionConfig.tools.find((t: any) => t.name === "read_file");
+    const readFileTool = sessionConfig.tools.definitions.find((t: any) => t.name === "read_file");
 
     await readFileTool.handler({ path: "package.json", maxLines: 1 });
 
@@ -1670,7 +1707,7 @@ describe("onToolResult verbose logging", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    const readFileTool = sessionConfig.tools.find((t: any) => t.name === "read_file");
+    const readFileTool = sessionConfig.tools.definitions.find((t: any) => t.name === "read_file");
 
     await readFileTool.handler({ path: "package.json" });
 
@@ -1915,7 +1952,7 @@ describe("fast mode prompt construction", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    expect(sessionConfig.streaming).toBe(true);
+    expect(sessionConfig.events.streaming).toBe(true);
   });
 });
 
@@ -2040,7 +2077,7 @@ describe("session configuration", () => {
     await analyzeRepo("/tmp/repo", makeMockRepoInfo(), makeMockScanResult(), makeMockOptions());
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    expect(sessionConfig.streaming).toBe(true);
+    expect(sessionConfig.events.streaming).toBe(true);
   });
 
   it("sends prompt with 10 minute timeout in standard mode", async () => {
@@ -2135,7 +2172,7 @@ describe("onProgress with tool dispatch", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    const listFilesTool = sessionConfig.tools.find((t: any) => t.name === "list_files");
+    const listFilesTool = sessionConfig.tools.definitions.find((t: any) => t.name === "list_files");
 
     await listFilesTool.handler({ path: "." });
 
@@ -2155,7 +2192,7 @@ describe("onProgress with tool dispatch", () => {
     );
 
     const sessionConfig = sharedMockClient.createSession.mock.calls[0][0];
-    const readFileTool = sessionConfig.tools.find((t: any) => t.name === "read_file");
+    const readFileTool = sessionConfig.tools.definitions.find((t: any) => t.name === "read_file");
 
     await readFileTool.handler({ path: "package.json" });
 

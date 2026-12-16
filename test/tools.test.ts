@@ -96,6 +96,8 @@ describe("getRepoTools", () => {
     for (const tool of tools) {
       expect(tool.description).toBeTruthy();
       expect(typeof tool.handler).toBe("function");
+      expect(tool.skipPermission).toBe(true);
+      expect(tool.defer).toBe("never");
     }
   });
 });

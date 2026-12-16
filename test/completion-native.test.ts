@@ -392,18 +392,25 @@ describe.skipIf(!hasZsh)("native Zsh loading and state", () => {
   });
 
   it("parses the command and option-value matrix", () => {
-    for (const testCase of cases.filter((entry) => !entry.label.includes("Bash word-break"))) {
-      const dir = mkdtempSync(join(tmpdir(), "bootcamp-zsh-"));
-      try {
-        const path = join(dir, "_bootcamp");
-        writeFileSync(path, renderZsh(spec));
+    const testCases = cases.filter((entry) => !entry.label.includes("Bash word-break"));
+    const dir = mkdtempSync(join(tmpdir(), "bootcamp-zsh-"));
+    try {
+      const path = join(dir, "_bootcamp");
+      writeFileSync(path, renderZsh(spec));
+      const script = testCases.map((testCase, index) => {
         const prior = testCase.words.slice(0, -1);
         const cur = testCase.words.at(-1)!;
-        const code = `autoload -Uz compinit; compinit -D; source "$1"\ncur=${quoted(cur)}\n_bootcamp_state ${prior.map(quoted).join(" ")}\nif [[ "$ended" == 0 && "$pending" != required* && ( "$pending" == none || "$cur" == -* ) && "$cur" != --*=* ]]; then\n_bootcamp_candidates\nprint -rl -- \${candidates[@]}\nfi`;
-        const result = spawnSync("zsh", ["-fc", code, "zsh", path], { encoding: "utf8" });
-        expect(result.status).toBe(0);
-        expect(result.stderr).toBe("");
-        const candidates = result.stdout
+        return `print -r -- __BOOTCAMP_CASE_${index}__\ncur=${quoted(cur)}\n_bootcamp_state ${prior.map(quoted).join(" ")}\nif [[ "$ended" == 0 && "$pending" != required* && ( "$pending" == none || "$cur" == -* ) && "$cur" != --*=* ]]; then\n_bootcamp_candidates\nprint -rl -- \${candidates[@]}\nfi`;
+      });
+      const code = `autoload -Uz compinit; compinit -D; source "$1"\n${script.join("\n")}`;
+      const result = spawnSync("zsh", ["-fc", code, "zsh", path], { encoding: "utf8" });
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      const blocks = result.stdout.split(/^__BOOTCAMP_CASE_\d+__\r?$/m).slice(1);
+      expect(blocks).toHaveLength(testCases.length);
+      for (const [index, testCase] of testCases.entries()) {
+        const cur = testCase.words.at(-1)!;
+        const candidates = blocks[index]
           .trim()
           .split("\n")
           .filter((word) => word.startsWith(cur));
@@ -411,9 +418,9 @@ describe.skipIf(!hasZsh)("native Zsh loading and state", () => {
           expect(candidates, testCase.label).toContain(token);
         for (const token of testCase.excludes ?? [])
           expect(candidates, testCase.label).not.toContain(token);
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
