@@ -358,7 +358,7 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
     },
     contrib: {
       howToAddFeature: [
-        "Locate the relevant module in CODEMAP.md and check blast radius in IMPACT.md.",
+        "Locate the relevant module in the repository layout and review the files that import it before changing it.",
         "Implement the change following existing patterns in neighboring files.",
         ...(testCmd ? [`Verify with \`${testCmd.command}\`.`] : ["Run the project test suite."]),
       ],

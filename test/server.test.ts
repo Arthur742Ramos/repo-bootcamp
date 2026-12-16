@@ -1,4 +1,6 @@
 import type { AddressInfo } from "net";
+import { connect, type Socket } from "node:net";
+import { once } from "node:events";
 
 import request from "supertest";
 import { closeLoopbackServers, listenLoopback } from "./helpers/loopback-server.js";
@@ -174,5 +176,102 @@ describe("startServer", () => {
     await closed;
     server = undefined;
     logSpy.mockRestore();
+  });
+});
+
+describe("startServer shutdown", () => {
+  type StartServer = typeof startServer;
+
+  async function startWith(start: StartServer, shutdownOptions: Parameters<StartServer>[3]) {
+    const before = process.listeners("SIGTERM");
+    const started = start(0, "127.0.0.1", {}, shutdownOptions);
+    server = started;
+    await once(started, "listening");
+    const handler = process.listeners("SIGTERM").find((listener) => !before.includes(listener));
+    expect(handler).toBeDefined();
+    return { started, shutdown: handler as () => void };
+  }
+
+  /** Open a request whose body never finishes, so the connection stays active. */
+  async function openActiveRequest(
+    port: number
+  ): Promise<{ socket: Socket; closed: Promise<unknown> }> {
+    const socket = connect(port, "127.0.0.1");
+    await once(socket, "connect");
+    const closed = once(socket, "close");
+    socket.on("error", () => {});
+    socket.write(
+      "POST /api/analyze HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"
+    );
+    // Let the server parse the headers so the request counts as in flight.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { socket, closed };
+  }
+
+  afterEach(() => {
+    vi.doUnmock("../src/web/routes.js");
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  it("closes active connections instead of waiting for them before exiting", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const { started, shutdown } = await startWith(startServer, {
+      jobGraceMs: 50,
+      timeoutMs: 5_000,
+    });
+    const { closed } = await openActiveRequest((started.address() as AddressInfo).port);
+
+    shutdown();
+
+    await closed;
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0), { timeout: 2_000 });
+    expect(started.listening).toBe(false);
+    expect(process.listeners("SIGINT")).not.toContain(shutdown);
+    expect(process.listeners("SIGTERM")).not.toContain(shutdown);
+  });
+
+  it("cancels running jobs but bounds the wait for them to stop", async () => {
+    vi.resetModules();
+    const cancelAllJobs = vi.fn(() => new Promise<void>(() => {}));
+    const cleanupAllAskCheckouts = vi.fn(async () => {});
+    vi.doMock("../src/web/routes.js", async () => ({
+      ...(await vi.importActual<typeof import("../src/web/routes.js")>("../src/web/routes.js")),
+      cancelAllJobs,
+      cleanupAllAskCheckouts,
+    }));
+    const { startServer: start } = await import("../src/web/server.js");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const { started, shutdown } = await startWith(start, { jobGraceMs: 100, timeoutMs: 5_000 });
+    const { closed } = await openActiveRequest((started.address() as AddressInfo).port);
+
+    shutdown();
+    expect(cancelAllJobs).toHaveBeenCalledTimes(1);
+
+    await closed;
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(0), { timeout: 2_000 });
+    expect(cleanupAllAskCheckouts).toHaveBeenCalled();
+  });
+
+  it("exits after the shutdown deadline when cleanup hangs", async () => {
+    vi.resetModules();
+    vi.doMock("../src/web/routes.js", async () => ({
+      ...(await vi.importActual<typeof import("../src/web/routes.js")>("../src/web/routes.js")),
+      cancelAllJobs: vi.fn(async () => {}),
+      cleanupAllAskCheckouts: vi.fn(() => new Promise<void>(() => {})),
+    }));
+    const { startServer: start } = await import("../src/web/server.js");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    const { shutdown } = await startWith(start, { jobGraceMs: 10, timeoutMs: 100 });
+
+    shutdown();
+
+    await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(1), { timeout: 2_000 });
+    expect(exitSpy).not.toHaveBeenCalledWith(0);
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Shutdown timed out"));
   });
 });

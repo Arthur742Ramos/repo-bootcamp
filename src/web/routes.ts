@@ -113,6 +113,47 @@ const MAX_ASK_CACHE_ENTRIES = 20;
 
 let pruneTimer: NodeJS.Timeout | null = null;
 
+// Background analysis runs, tracked so shutdown can wait for their cleanup.
+const runningAnalyses = new Set<Promise<void>>();
+
+function trackAnalysis(run: Promise<void>): void {
+  runningAnalyses.add(run);
+  const untrack = (): void => {
+    runningAnalyses.delete(run);
+  };
+  run.then(untrack, untrack);
+}
+
+function isJobActive(job: AnalysisJob): boolean {
+  return job.status === "pending" || job.status === "running";
+}
+
+function requestJobCancellation(job: AnalysisJob): void {
+  job.cancelRequested = true;
+  job.abortController.abort();
+  const cancellationEvent = {
+    type: "progress",
+    message: "Cancellation requested…",
+  } satisfies ProgressEvent;
+  job.progress.push(cancellationEvent);
+  job.emitter.emit("progress", cancellationEvent);
+}
+
+/**
+ * Request cancellation of every pending or running analysis job and resolve
+ * once their background runs have settled (including temporary checkout
+ * cleanup). Callers that must stay responsive should bound the wait, because
+ * analysis only observes cancellation between phases.
+ */
+export async function cancelAllJobs(): Promise<void> {
+  for (const job of jobs.values()) {
+    if (isJobActive(job) && !job.cancelRequested) {
+      requestJobCancellation(job);
+    }
+  }
+  await Promise.allSettled([...runningAnalyses]);
+}
+
 async function finalizeAskCheckoutCleanup(handle: AskCheckoutHandle, jobId: string): Promise<void> {
   if (handle.cleanedUp || handle.activeBorrowers > 0 || !handle.data) {
     return;
@@ -843,7 +884,7 @@ export function registerRoutes(app: Application, routeOptions: RegisterRoutesOpt
         }
 
         // Start analysis in background
-        void runAnalysis(job, options);
+        trackAnalysis(runAnalysis(job, options));
 
         res.json({ jobId: job.id });
       } catch (error: unknown) {
@@ -1028,19 +1069,12 @@ export function registerRoutes(app: Application, routeOptions: RegisterRoutesOpt
       res.status(404).json({ error: "Job not found" });
       return;
     }
-    if (job.status === "complete" || job.status === "error" || job.status === "cancelled") {
+    if (!isJobActive(job)) {
       res.status(409).json({ error: `Job is already ${job.status}`, status: job.status });
       return;
     }
 
-    job.cancelRequested = true;
-    job.abortController.abort();
-    const cancellationEvent = {
-      type: "progress",
-      message: "Cancellation requested…",
-    } satisfies ProgressEvent;
-    job.progress.push(cancellationEvent);
-    job.emitter.emit("progress", cancellationEvent);
+    requestJobCancellation(job);
     res.status(202).json({ id: job.id, status: "cancelling" });
   });
 

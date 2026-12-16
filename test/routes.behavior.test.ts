@@ -116,7 +116,7 @@ async function setupRoutes(overrides: SetupOverrides = {}) {
   });
 
   const { default: express } = await import("express");
-  const { registerRoutes, pruneExpiredJobs, startJobPruner, stopJobPruner } =
+  const { registerRoutes, pruneExpiredJobs, startJobPruner, stopJobPruner, cancelAllJobs } =
     await import("../src/web/routes.js");
   const app = express();
   app.use(express.json());
@@ -150,6 +150,7 @@ async function setupRoutes(overrides: SetupOverrides = {}) {
     pruneExpiredJobs,
     startJobPruner,
     stopJobPruner,
+    cancelAllJobs,
   };
 }
 
@@ -308,6 +309,49 @@ describe("web routes analysis lifecycle", () => {
     expect(failedReadResponse.body.error).toBe("Failed to read generated file");
     expect(failedReadResponse.body.error).not.toContain("disk failure");
     expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it("cancels every running job on shutdown and waits for checkout cleanup", async () => {
+    const { app, mocks, cancelAllJobs } = await setupRoutes();
+    const http = request(await listenLoopback(app));
+    let finishModelRun: (() => void) | undefined;
+    mocks.orchestrateAnalysis.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishModelRun = () =>
+            resolve({ facts: makeRepoFacts(), durationMs: 1, toolCalls: 0, model: "mock-model" });
+        })
+    );
+
+    const startResponse = await http
+      .post("/api/analyze")
+      .send({ repoUrl: "https://github.com/owner/repo" });
+    const jobId = startResponse.body.jobId as string;
+    await vi.waitFor(() => expect(finishModelRun).toBeDefined());
+
+    let settled = false;
+    const cancelled = cancelAllJobs().then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The run only observes cancellation at its next phase boundary.
+    expect(settled).toBe(false);
+    expect(mocks.cleanupRepository).not.toHaveBeenCalled();
+
+    finishModelRun!();
+    await cancelled;
+
+    const status = await http.get(`/api/jobs/${jobId}`);
+    expect(status.body.status).toBe("cancelled");
+    expect(mocks.cleanupRepository).toHaveBeenCalledWith("/tmp/mock-routes-repo");
+    expect(mocks.prepareOutputDocuments).not.toHaveBeenCalled();
+    const stream = await http.get(`/api/jobs/${jobId}/stream`);
+    expect(stream.text).toContain("Cancellation requested");
+    expect(stream.text).toContain('"type":"cancelled"');
+
+    // Nothing left to cancel: resolves immediately and leaves finished jobs alone.
+    await cancelAllJobs();
+    expect((await http.get(`/api/jobs/${jobId}`)).body.status).toBe("cancelled");
   });
 
   it("returns a clear error for cancelling an unknown job", async () => {

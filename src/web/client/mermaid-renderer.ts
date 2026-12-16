@@ -308,9 +308,8 @@ export function parseMermaidSequence(lines: string[]): ParsedSequence | null {
       ensureParticipant(pMatch[1], pMatch[2] ? decodeMermaidLabel(pMatch[2]) : pMatch[1]);
       continue;
     }
-    const mMatch = /^([A-Za-z0-9_.-]+?)\s*(-->>|->>|-->|->)\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(
-      line
-    );
+    const mMatch =
+      /^([A-Za-z0-9_.-]+?)\s*(-->>|->>|-->|->)\s*[+-]?\s*([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
     if (mMatch) {
       const [, from, op, to, label] = mMatch;
       ensureParticipant(from);
@@ -321,7 +320,17 @@ export function parseMermaidSequence(lines: string[]): ParsedSequence | null {
         label: decodeMermaidLabel(label),
         dashed: op.startsWith("--"),
       });
+      continue;
     }
+    // Statements that only affect presentation (numbering, activation bars)
+    // can be skipped without changing what the diagram says.
+    if (/^(?:autonumber\b.*|(?:activate|deactivate)\s+[A-Za-z0-9_.-]+)$/i.test(line)) {
+      continue;
+    }
+    // Anything else (alt/else/opt/loop/par blocks, notes, boxes, other arrow
+    // types, ...) carries meaning this renderer cannot draw. Fall back to the
+    // visible Mermaid source instead of silently flattening the diagram.
+    return null;
   }
 
   if (participantMap.size === 0) return null;
@@ -395,6 +404,14 @@ function truncateLabel(label: string, max = 38): string {
   return label.length > max ? `${label.slice(0, max - 1)}…` : label;
 }
 
+function edgeClassOf(edge: FlowEdge): string {
+  return edge.style === "dashed"
+    ? "mermaid-edge mermaid-edge-dashed"
+    : edge.style === "thick"
+      ? "mermaid-edge mermaid-edge-thick"
+      : "mermaid-edge";
+}
+
 function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElement {
   const horizontal = diagram.direction === "LR" || diagram.direction === "RL";
   const reverse = diagram.direction === "RL" || diagram.direction === "BT";
@@ -430,9 +447,13 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
     inDegree.set(node.id, 0);
     outgoing.set(node.id, []);
   }
-  const resolvedEdges = diagram.edges
+  const knownEdges = diagram.edges
     .map((e) => ({ ...e, from: resolveEndpoint(e.from), to: resolveEndpoint(e.to) }))
-    .filter((e) => inDegree.has(e.from) && inDegree.has(e.to) && e.from !== e.to);
+    .filter((e) => inDegree.has(e.from) && inDegree.has(e.to));
+  // Self-loops (e.g. retries or recursion) are drawn as small loops beside
+  // their node; layering only uses edges between distinct nodes.
+  const resolvedEdges = knownEdges.filter((e) => e.from !== e.to);
+  const loopEdges = knownEdges.filter((e) => e.from === e.to && e.style !== "invisible");
 
   for (const edge of resolvedEdges) {
     outgoing.get(edge.from)!.push(edge.to);
@@ -538,6 +559,17 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
     totalW = Math.max(240, cursorX - GAP_X - 16 + PAD);
   }
 
+  const LOOP_W = 30;
+  const loopLabelOf = (edge: FlowEdge): string | undefined =>
+    edge.label ? truncateLabel(edge.label, 16) : undefined;
+  for (const edge of loopEdges) {
+    const box = nodeBox.get(edge.from);
+    if (!box) continue;
+    const label = loopLabelOf(edge);
+    const extent = box.x + box.w + LOOP_W + (label ? 6 + label.length * 6.6 : 0) + PAD;
+    totalW = Math.max(totalW, extent);
+  }
+
   const svg = svgEl(doc, "svg", {
     viewBox: `0 0 ${Math.ceil(totalW)} ${Math.ceil(totalH)}`,
     class: "mermaid-svg",
@@ -599,16 +631,10 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
       ? `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`
       : `M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${midY}, ${endX} ${endY}`;
 
-    const edgeClass =
-      edge.style === "dashed"
-        ? "mermaid-edge mermaid-edge-dashed"
-        : edge.style === "thick"
-          ? "mermaid-edge mermaid-edge-thick"
-          : "mermaid-edge";
     svg.append(
       svgEl(doc, "path", {
         d,
-        class: edgeClass,
+        class: edgeClassOf(edge),
         ...(edge.arrow ? { "marker-end": `url(#${markerId})` } : {}),
       })
     );
@@ -620,6 +646,31 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
         class: "mermaid-edge-label",
       });
       lbl.textContent = truncateLabel(edge.label, 24);
+      svg.append(lbl);
+    }
+  }
+
+  for (const edge of loopEdges) {
+    const box = nodeBox.get(edge.from);
+    if (!box) continue;
+    const right = box.x + box.w;
+    const cy = box.y + box.h / 2;
+    svg.append(
+      svgEl(doc, "path", {
+        d: `M ${right} ${cy - 8} C ${right + LOOP_W} ${cy - 24}, ${right + LOOP_W} ${cy + 24}, ${right} ${cy + 8}`,
+        class: edgeClassOf(edge),
+        ...(edge.arrow ? { "marker-end": `url(#${markerId})` } : {}),
+      })
+    );
+    const label = loopLabelOf(edge);
+    if (label) {
+      const lbl = svgEl(doc, "text", {
+        x: right + LOOP_W + 6,
+        y: cy,
+        "dominant-baseline": "central",
+        class: "mermaid-edge-label",
+      });
+      lbl.textContent = label;
       svg.append(lbl);
     }
   }
