@@ -76,10 +76,14 @@ export function buildBlobUrl(repoInfo: RepoInfo | undefined, filePath: string): 
   } catch {
     return null;
   }
-  const base =
-    repoInfo.provider === "azure-devops"
-      ? repoInfo.url.replace(/\/+$/, "")
-      : `${endpoint}/${repoInfo.owner}/${repoInfo.repo}`;
+  let base: string;
+  if (repoInfo.provider === "azure-devops") {
+    let end = repoInfo.url.length;
+    while (end > 0 && repoInfo.url.charCodeAt(end - 1) === 47) end--;
+    base = repoInfo.url.slice(0, end);
+  } else {
+    base = `${endpoint}/${repoInfo.owner}/${repoInfo.repo}`;
+  }
   // Tag checkouts report detached HEAD; link the concrete analyzed content.
   const sourceRef =
     repoInfo.branch === "HEAD" && repoInfo.commitSha ? repoInfo.commitSha : repoInfo.branch;
