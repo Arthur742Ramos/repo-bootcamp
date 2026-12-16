@@ -357,12 +357,21 @@ export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): Repo
       .map((segment) => segment.trim())
       .filter(Boolean);
 
+    // Built-in public hosts always use their canonical HTTPS endpoint, so an
+    // `http:` or custom-port URL cannot downgrade the clone to plaintext or
+    // redirect it to another service on the same hostname. Only hosts the
+    // operator mapped explicitly (`--host-provider` / config `hosts`) keep the
+    // scheme and port they were given.
+    const baseUrl = Object.hasOwn(SUPPORTED_REPOSITORY_HOSTS, host)
+      ? `https://${host}`
+      : parsed.origin;
+
     if (provider === "azure-devops") {
       const { owner, repo, urlPath } = parseAzureDevOpsSegments(pathSegments);
       return {
         owner,
         repo,
-        url: `${parsed.origin}/${urlPath}`,
+        url: `${baseUrl}/${urlPath}`,
         branch: "main",
         fullName: `${owner}/${repo}`,
         provider,
@@ -375,7 +384,7 @@ export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): Repo
     return {
       owner,
       repo,
-      url: `${parsed.origin}/${owner}/${repo}`,
+      url: `${baseUrl}/${owner}/${repo}`,
       branch: "main", // will be updated later
       fullName: `${owner}/${repo}`,
       provider,
@@ -423,16 +432,29 @@ function getProviderAuthHeader(provider?: RepoProvider, host?: string): string |
     return `Authorization: Basic ${Buffer.from(`oauth2:${token}`, "utf8").toString("base64")}`;
   }
   if (provider === "azure-devops") {
+    // Azure DevOps PATs and pipeline tokens are cloud credentials with no host
+    // binding of their own, so they go only to the Azure DevOps Services
+    // endpoint. Custom hosts mapped as `azure-devops` (Azure DevOps Server)
+    // rely on the operator's Git credential helpers or SSH instead.
+    if (normalizedHost !== "dev.azure.com") return null;
     const token =
       process.env.AZURE_DEVOPS_EXT_GIT_PAT?.trim() || process.env.SYSTEM_ACCESSTOKEN?.trim();
     if (!token) return null;
     return `Authorization: Basic ${Buffer.from(`:${token}`, "utf8").toString("base64")}`;
   }
   if (provider === "github") {
-    const token =
-      normalizedHost === "github.com"
-        ? process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim()
-        : process.env.GH_ENTERPRISE_TOKEN?.trim() || process.env.GITHUB_ENTERPRISE_TOKEN?.trim();
+    let token: string | undefined;
+    if (normalizedHost === "github.com") {
+      token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    } else {
+      // Like GITLAB_TOKEN/GITLAB_HOST above, an enterprise token is sent only to
+      // the host it is explicitly bound to (`GH_HOST`, as with the gh CLI), never
+      // to every custom host that happens to be mapped as `github`.
+      const configuredGitHubHost = normalizeEnvHost(process.env.GH_HOST);
+      if (normalizedHost !== configuredGitHubHost) return null;
+      token =
+        process.env.GH_ENTERPRISE_TOKEN?.trim() || process.env.GITHUB_ENTERPRISE_TOKEN?.trim();
+    }
     if (!token) return null;
     return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
   }

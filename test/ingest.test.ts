@@ -197,6 +197,39 @@ describe("parseGitHubUrl", () => {
     expect(result.repo).toBe("repo");
   });
 
+  it.each([
+    ["http://github.com/owner/repo", "https://github.com/owner/repo"],
+    ["https://github.com:8443/owner/repo", "https://github.com/owner/repo"],
+    ["http://gitlab.com:8080/group/repo", "https://gitlab.com/group/repo"],
+    ["http://bitbucket.org/owner/repo", "https://bitbucket.org/owner/repo"],
+    [
+      "http://dev.azure.com:8080/org/project/_git/repo",
+      "https://dev.azure.com/org/project/_git/repo",
+    ],
+  ])("canonicalizes built-in host %s to its HTTPS endpoint", (input, expected) => {
+    expect(parseGitHubUrl(input).url).toBe(expected);
+  });
+
+  it("keeps canonical HTTPS for a built-in host even when it is also custom-mapped", () => {
+    const result = parseGitHubUrl("http://github.com:8080/owner/repo", {
+      customHosts: { "github.com": "github" },
+    });
+    expect(result.url).toBe("https://github.com/owner/repo");
+  });
+
+  it("preserves scheme and port for operator-configured custom hosts", () => {
+    expect(
+      parseGitHubUrl("http://git.corp.example:8080/owner/repo", {
+        customHosts: { "git.corp.example": "github" },
+      }).url
+    ).toBe("http://git.corp.example:8080/owner/repo");
+    expect(
+      parseGitHubUrl("https://ado.corp.example:8443/Collection/Project/_git/repo", {
+        customHosts: { "ado.corp.example": "azure-devops" },
+      }).url
+    ).toBe("https://ado.corp.example:8443/Collection/Project/_git/repo");
+  });
+
   it("throws on non-supported host URL with similar structure", () => {
     expect(() => parseGitHubUrl("https://sourcehut.org/owner/repo")).toThrow("Invalid GitHub URL");
   });

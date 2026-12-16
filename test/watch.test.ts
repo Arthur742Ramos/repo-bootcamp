@@ -122,6 +122,66 @@ describe("fetchAndCheckUpdates", () => {
   });
 });
 
+describe("fetchAndCheckUpdates auth environment", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const authEnv = {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: "Authorization: Basic dGVzdA==",
+  };
+
+  function gitCalls() {
+    return execFileMock.mock.calls.map((call) => ({
+      args: call[1] as string[],
+      env: (call[2] as { env?: NodeJS.ProcessEnv }).env,
+    }));
+  }
+
+  it("passes the transient env to fetch and the fast-forward merge (lazy blob fetches)", async () => {
+    mockExecResult(""); // git fetch origin
+    mockExecResult("newsha99\n"); // git rev-parse @{u}
+    mockExecResult(""); // git merge --ff-only
+    mockExecResult("newsha99\n"); // checked-out HEAD
+
+    await fetchAndCheckUpdates("/tmp/repo", "oldsha11", { env: authEnv });
+
+    const calls = gitCalls();
+    const fetch = calls.find((c) => c.args[0] === "fetch");
+    const merge = calls.find((c) => c.args[0] === "merge");
+    expect(fetch?.env).toBe(authEnv);
+    expect(merge?.env).toBe(authEnv);
+  });
+
+  it("passes the transient env to the forced hard reset", async () => {
+    mockExecResult(""); // git fetch origin
+    mockExecResult("newsha99\n"); // git rev-parse @{u}
+    mockExecError("not ff"); // git merge --ff-only fails
+    mockExecResult(""); // git reset --hard
+    mockExecResult("newsha99\n"); // checked-out HEAD
+
+    await fetchAndCheckUpdates("/tmp/repo", "oldsha11", { env: authEnv, allowHardReset: true });
+
+    const reset = gitCalls().find((c) => c.args[0] === "reset");
+    expect(reset?.args).toEqual(["reset", "--hard", "newsha99"]);
+    expect(reset?.env).toBe(authEnv);
+  });
+
+  it("inherits the process environment when no auth env is given", async () => {
+    mockExecResult(""); // git fetch origin
+    mockExecResult("newsha99\n"); // git rev-parse @{u}
+    mockExecResult(""); // git merge --ff-only
+    mockExecResult("newsha99\n"); // checked-out HEAD
+
+    await fetchAndCheckUpdates("/tmp/repo", "oldsha11");
+
+    for (const call of gitCalls()) expect(call.env).toBeUndefined();
+  });
+});
+
 describe("startWatch", () => {
   beforeEach(() => {
     vi.useFakeTimers();
