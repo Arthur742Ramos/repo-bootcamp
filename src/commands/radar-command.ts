@@ -106,7 +106,10 @@ export async function runRadarCommand(repoUrl: string, opts: RadarCommandOptions
       .then((content) => JSON.parse(content) as Record<string, unknown>)
       .catch(() => undefined);
 
-    const deps = await extractDependencies(scanRoot);
+    const deps = await extractDependencies(scanRoot, {
+      repositoryRoot: repoSource.path,
+      files: scan.files,
+    });
     const security = await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
     const radar = generateTechRadar(
       scan.stack,

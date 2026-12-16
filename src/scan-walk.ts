@@ -99,7 +99,8 @@ export function createFileExclusionMatcher(scanRoot: string, patterns: readonly 
 export async function walkRepositoryFiles(
   scanRoot: string,
   maxFiles: number,
-  ignorePatterns: readonly string[]
+  ignorePatterns: readonly string[],
+  onError?: (path: string, error: NodeJS.ErrnoException) => void
 ): Promise<FileInfo[]> {
   const ignores = compileIgnores(ignorePatterns);
   const pending = [""];
@@ -111,7 +112,8 @@ export async function walkRepositoryFiles(
       // Recheck queued directories: never follow a directory replaced by a link.
       if (directoryPath && !(await lstat(join(scanRoot, directoryPath))).isDirectory()) continue;
       directory = await opendir(join(scanRoot, directoryPath));
-    } catch {
+    } catch (error) {
+      if (onError) onError(directoryPath, error as NodeJS.ErrnoException);
       continue; // unreadable/deleted directories contribute no entries
     }
     try {
@@ -156,6 +158,7 @@ export async function walkRepositoryFiles(
       }
     } catch (error) {
       if (!(error as NodeJS.ErrnoException).code) throw error;
+      if (onError) onError(directoryPath, error as NodeJS.ErrnoException);
       // A read failure closes this iterator and leaves other queued trees usable.
     }
   }

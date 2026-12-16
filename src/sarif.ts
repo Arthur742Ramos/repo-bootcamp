@@ -68,6 +68,8 @@ export interface BuildSecuritySarifOptions {
   subdir?: string;
   /** True when the repository file walk was truncated before visiting all files. */
   scanTruncated?: boolean;
+  /** True when one or more directories could not be traversed. */
+  scanWalkIncomplete?: boolean;
 }
 
 const SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json";
@@ -187,6 +189,14 @@ export function buildSecuritySarifLog(
       level: "error",
       message: {
         text: "Repository file scan was truncated at --max-files; unexamined files may contain unreported findings.",
+      },
+    });
+  }
+  if (options.scanWalkIncomplete) {
+    notifications.push({
+      level: "error",
+      message: {
+        text: "Repository traversal skipped one or more unreadable directories; unexamined files may contain unreported findings.",
       },
     });
   }

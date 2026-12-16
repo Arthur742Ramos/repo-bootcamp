@@ -124,9 +124,30 @@ export function startServer(
     console.log(chalk.gray("\nOpen your browser to analyze a repository.\n"));
     console.log(chalk.gray("Press Ctrl+C to stop the server.\n"));
   });
+  let cleanupPromise: Promise<void> | undefined;
+  const cleanup = (): Promise<void> => {
+    cleanupPromise ??= cleanupAllAskCheckouts();
+    return cleanupPromise;
+  };
+  const shutdown = (): void => {
+    if (!server.listening) {
+      void cleanup().finally(() => process.exit(0));
+      return;
+    }
+    server.close(() => {
+      void cleanup().finally(() => process.exit(0));
+    });
+  };
+  const removeShutdownHandlers = (): void => {
+    process.removeListener("SIGINT", shutdown);
+    process.removeListener("SIGTERM", shutdown);
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
   server.on("close", () => {
     stopJobPruner();
-    void cleanupAllAskCheckouts();
+    removeShutdownHandlers();
+    void cleanup();
   });
 
   return server;

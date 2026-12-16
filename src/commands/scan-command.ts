@@ -5,6 +5,7 @@ import {
   readScanBaseline,
   compareScanSnapshots,
   formatScanComparison,
+  type ScanMetadata,
   type ScanSnapshot,
 } from "../scan-baseline.js";
 import { readContainedFile } from "../fs-safe.js";
@@ -19,6 +20,7 @@ import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { RepoProvider, TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { normalizeScanScope } from "../services/config-resolution.js";
 
 /** Options accepted by the `bootcamp scan` command. */
 export interface ScanCommandOptions {
@@ -197,9 +199,20 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
   const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
   const format = opts.format ?? (opts.json ? "json" : "text");
   const machineOutput = format === "json" || format === "sarif";
-  const metadata = { schemaVersion: SCAN_SCHEMA_VERSION, analyzerVersion: pkg.version, maxFiles };
+  const normalizedScope = { subdir: opts.subdir, exclude: opts.exclude };
+  let metadata: ScanMetadata;
   let baseline: ScanSnapshot | undefined;
   try {
+    normalizeScanScope(normalizedScope);
+    metadata = {
+      schemaVersion: SCAN_SCHEMA_VERSION,
+      analyzerVersion: pkg.version,
+      maxFiles,
+      scope: {
+        ...(normalizedScope.subdir ? { subdir: normalizedScope.subdir } : {}),
+        exclude: [...new Set(normalizedScope.exclude ?? [])].sort((a, b) => a.localeCompare(b)),
+      },
+    };
     if (format !== "text" && format !== "json" && format !== "sarif") {
       throw new Error(`Invalid format: ${String(format)}. Use: text, json, or sarif.`);
     }
@@ -262,7 +275,10 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
               maxSourceFiles: Infinity,
             })
           : await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
-      const deps = await extractDependencies(scanRoot);
+      const deps = await extractDependencies(scanRoot, {
+        repositoryRoot: repoSource.path,
+        files: scan.files,
+      });
       const radar = generateTechRadar(
         scan.stack,
         scan.files,
@@ -279,6 +295,7 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
         repo: repoSource.repoInfo.fullName,
         filesScanned,
         scanTruncated,
+        scanWalkIncomplete: scan.scanWalkIncomplete === true,
         scores: {
           health: { score: health.score, grade: health.grade },
           metrics: { score: metrics.approachability.score, grade: metrics.approachability.grade },
@@ -303,9 +320,10 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
           toolVersion: pkg.version,
           ...(subdir ? { subdir } : {}),
           scanTruncated,
+          scanWalkIncomplete: scan.scanWalkIncomplete === true,
         });
         console.log(JSON.stringify(sarif, null, 2));
-        if (scanTruncated || security.sourceFilesTruncated) {
+        if (scanTruncated || scan.scanWalkIncomplete || security.sourceFilesTruncated) {
           console.error(
             chalk.red(
               "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."

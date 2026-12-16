@@ -196,6 +196,40 @@ export function parseMermaidFlowchart(lines: string[]): ParsedFlowchart | null {
           style: "solid",
           arrow: true,
         });
+      } else {
+        return null;
+      }
+      continue;
+    }
+
+    const chainOperators = [...line.matchAll(/~~~|-\.->|-\.-|==>|===|-->|---|--/g)];
+    if (chainOperators.length > 1) {
+      const tokens: string[] = [];
+      let start = 0;
+      for (const match of chainOperators) {
+        tokens.push(line.slice(start, match.index).trim());
+        start = (match.index ?? 0) + match[0].length;
+      }
+      tokens.push(line.slice(start).trim());
+      const parsedTokens = tokens.map(parseNodeToken);
+      if (parsedTokens.some((token) => !token)) return null;
+      for (let index = 0; index < chainOperators.length; index++) {
+        const op = chainOperators[index][0];
+        const left = ensureNode(parsedTokens[index]!);
+        const right = ensureNode(parsedTokens[index + 1]!);
+        edges.push({
+          from: left,
+          to: right,
+          style:
+            op === "~~~"
+              ? "invisible"
+              : op.includes(".")
+                ? "dashed"
+                : op.startsWith("=")
+                  ? "thick"
+                  : "solid",
+          arrow: op.endsWith(">"),
+        });
       }
       continue;
     }
@@ -222,6 +256,8 @@ export function parseMermaidFlowchart(lines: string[]): ParsedFlowchart | null {
           style,
           arrow,
         });
+      } else {
+        return null;
       }
       continue;
     }
@@ -229,10 +265,20 @@ export function parseMermaidFlowchart(lines: string[]): ParsedFlowchart | null {
     const single = parseNodeToken(line);
     if (single) {
       ensureNode(single);
+    } else {
+      return null;
     }
   }
 
   const subgraphIds = new Set(subgraphs.map((sg) => sg.id));
+  if (
+    edges.some((edge) => subgraphIds.has(edge.from) || subgraphIds.has(edge.to)) ||
+    subgraphs.some(
+      (sg) => sg.parent && ![...nodeMap.values()].some((node) => node.subgraph === sg.parent)
+    )
+  ) {
+    return null;
+  }
   const nodes = [...nodeMap.values()].filter(
     (node) => !subgraphIds.has(node.id) || explicitNodeIds.has(node.id)
   );
@@ -406,16 +452,14 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
     layerOf.set(diagram.nodes[0].id, 0);
   }
 
-  const seenEdges = new Set<string>();
   while (queue.length > 0) {
     const current = queue.shift()!;
     const currentLayer = layerOf.get(current) ?? 0;
     for (const next of outgoing.get(current) ?? []) {
-      const key = `${current}->${next}`;
-      if (seenEdges.has(key)) continue;
-      seenEdges.add(key);
-      const nextLayer = Math.max(layerOf.get(next) ?? 0, currentLayer + 1);
+      const previousLayer = layerOf.get(next);
+      const nextLayer = Math.max(previousLayer ?? 0, currentLayer + 1);
       if (nextLayer <= diagram.nodes.length) {
+        if (previousLayer === nextLayer) continue;
         layerOf.set(next, nextLayer);
         queue.push(next);
       }
@@ -504,8 +548,16 @@ function renderFlowchartSvg(diagram: ParsedFlowchart, doc: Document): SVGSVGElem
   addArrowMarker(doc, svg, markerId);
 
   for (const sg of diagram.subgraphs) {
+    const belongsToSubgraph = (node: FlowNode): boolean => {
+      let parent = node.subgraph;
+      while (parent) {
+        if (parent === sg.id) return true;
+        parent = diagram.subgraphs.find((candidate) => candidate.id === parent)?.parent;
+      }
+      return false;
+    };
     const memberBoxes = diagram.nodes
-      .filter((n) => n.subgraph === sg.id)
+      .filter(belongsToSubgraph)
       .map((n) => nodeBox.get(n.id))
       .filter((b): b is { x: number; y: number; w: number; h: number } => Boolean(b));
     if (memberBoxes.length === 0) continue;

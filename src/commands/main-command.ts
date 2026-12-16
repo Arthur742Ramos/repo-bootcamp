@@ -4,7 +4,7 @@ import { join, resolve } from "path";
 
 import type { AnalysisStats } from "../agent.js";
 import { formatDocName, type OutputFormat } from "../formatter.js";
-import { parseGitHubUrl, isWorkingTreeDirty } from "../ingest.js";
+import { createGitAuthEnvironment, parseGitHubUrl, isWorkingTreeDirty } from "../ingest.js";
 import { runInteractiveMode } from "../interactive.js";
 import type { BootcampConfig } from "../plugins.js";
 import { ProgressTracker } from "../progress.js";
@@ -637,6 +637,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       intervalSeconds: options.watchInterval || 30,
       allowHardReset: options.watchForce || false,
       verbose: options.verbose,
+      ...(options.auth && !repoSource?.isLocal
+        ? { env: createGitAuthEnvironment(repoInfo, repoInfo.cloneUrl ?? repoInfo.url) }
+        : {}),
       onChangeDetected: async (commitSha) => {
         // Preserve the initial run metadata while giving regenerated manifests
         // and phase caches the commit that watch just checked out.

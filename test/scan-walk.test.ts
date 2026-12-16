@@ -128,8 +128,10 @@ describe("bounded repository walk", () => {
     const root = await fixture(["blocked/secret.ts", "ok/keep.ts", "deleted.ts"]);
     io.failOpen.add(join(root, "blocked"));
     io.failStat.add(join(root, "deleted.ts"));
-    const files = await walkRepositoryFiles(root, 100, []);
+    const failures: string[] = [];
+    const files = await walkRepositoryFiles(root, 100, [], (path) => failures.push(path));
     expect(files.map((file) => file.path).sort()).toEqual(["blocked", "ok", "ok/keep.ts"]);
+    expect(failures).toContain("blocked");
   });
 
   it("prunes excluded dependency trees without opening or stating them", async () => {
@@ -146,8 +148,10 @@ describe("bounded repository walk", () => {
   it("closes a failed directory iterator and continues other queued trees", async () => {
     const root = await fixture(["blocked/secret.ts", "ok/keep.ts"]);
     io.failRead.add(join(root, "blocked"));
-    const files = await walkRepositoryFiles(root, 100, []);
+    const failures: string[] = [];
+    const files = await walkRepositoryFiles(root, 100, [], (path) => failures.push(path));
     expect(files.map((file) => file.path).sort()).toEqual(["blocked", "ok", "ok/keep.ts"]);
+    expect(failures).toContain("blocked");
   });
 });
 

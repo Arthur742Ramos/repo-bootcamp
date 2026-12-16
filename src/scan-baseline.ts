@@ -2,7 +2,7 @@
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 
-export const SCAN_SCHEMA_VERSION = 1;
+export const SCAN_SCHEMA_VERSION = 2;
 export const MAX_BASELINE_BYTES = 8 * 1024 * 1024;
 export const SCAN_MEASURES = ["health", "metrics", "security", "onboardingRisk"] as const;
 export type ScanMeasure = (typeof SCAN_MEASURES)[number];
@@ -12,6 +12,7 @@ export interface ScanMetadata {
   schemaVersion: number;
   analyzerVersion: string;
   maxFiles: number;
+  scope: { subdir?: string; exclude: string[] };
 }
 export interface ScanSnapshot {
   metadata: ScanMetadata;
@@ -59,10 +60,11 @@ export function parseScanSnapshot(value: unknown, expected: ScanMetadata): ScanS
   if (
     metadata.schemaVersion !== expected.schemaVersion ||
     metadata.analyzerVersion !== expected.analyzerVersion ||
-    metadata.maxFiles !== expected.maxFiles
+    metadata.maxFiles !== expected.maxFiles ||
+    JSON.stringify(metadata.scope) !== JSON.stringify(expected.scope)
   ) {
     throw new Error(
-      "Baseline is incompatible: schema version, analyzer version and max-files must match. Regenerate the baseline with this analyzer and scan limit."
+      "Baseline is incompatible: schema version, analyzer version, max-files and scan scope must match. Regenerate the baseline with this analyzer and scan scope."
     );
   }
   if (

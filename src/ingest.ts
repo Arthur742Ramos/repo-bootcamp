@@ -164,6 +164,22 @@ function parseAzureDevOpsSegments(allSegments: string[]): {
 } {
   const gitIdx = allSegments.indexOf("_git");
   if (gitIdx >= 1 && allSegments.length > gitIdx + 1) {
+    const prefix = allSegments.slice(0, gitIdx);
+    if (prefix.length >= 3) {
+      const decodedPrefix = prefix.map((segment) => decodeURIComponent(segment.trim()));
+      const repo = decodeURIComponent(allSegments[gitIdx + 1].trim()).replace(/\.git$/, "");
+      if (decodedPrefix.some((segment) => !isValidAzureDevOpsName(segment))) {
+        throw new Error("Invalid Azure DevOps collection/project path.");
+      }
+      if (!isValidAzureDevOpsName(repo)) {
+        throw new Error(`Invalid Azure DevOps repository segment: ${repo || "(empty)"}`);
+      }
+      return {
+        owner: decodedPrefix.join("/"),
+        repo,
+        urlPath: `${decodedPrefix.map(encodeURIComponent).join("/")}/_git/${encodeURIComponent(repo)}`,
+      };
+    }
     return buildAzureDevOpsSegments(
       allSegments[0],
       gitIdx >= 2 ? allSegments[1] : undefined,
@@ -346,7 +362,7 @@ export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): Repo
       return {
         owner,
         repo,
-        url: `https://${host}/${urlPath}`,
+        url: `${parsed.origin}/${urlPath}`,
         branch: "main",
         fullName: `${owner}/${repo}`,
         provider,
@@ -359,7 +375,7 @@ export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): Repo
     return {
       owner,
       repo,
-      url: `https://${host}/${owner}/${repo}`,
+      url: `${parsed.origin}/${owner}/${repo}`,
       branch: "main", // will be updated later
       fullName: `${owner}/${repo}`,
       provider,
@@ -384,17 +400,16 @@ function normalizeEnvHost(raw: string | undefined): string | undefined {
 }
 
 function resolveCloneHost(repoInfo: RepoInfo, cloneUrl: string): string | undefined {
-  const explicit = repoInfo.host?.trim().toLowerCase();
-  if (explicit) return explicit;
   try {
-    return new URL(cloneUrl).hostname.toLowerCase() || undefined;
+    return new URL(cloneUrl).host.toLowerCase() || undefined;
   } catch {
-    return undefined;
+    return repoInfo.host?.trim().toLowerCase() || undefined;
   }
 }
 
 function getProviderAuthHeader(provider?: RepoProvider, host?: string): string | null {
-  const normalizedHost = host?.trim().toLowerCase();
+  const rawHost = host?.trim().toLowerCase();
+  const normalizedHost = rawHost ? new URL(`https://${rawHost}`).hostname.toLowerCase() : undefined;
   if (!normalizedHost) return null;
 
   if (provider === "gitlab") {
@@ -402,12 +417,12 @@ function getProviderAuthHeader(provider?: RepoProvider, host?: string): string |
     if (normalizedHost !== "gitlab.com" && normalizedHost !== configuredGitLabHost) {
       return null;
     }
+
     const token = process.env.GITLAB_TOKEN?.trim();
     if (!token) return null;
     return `Authorization: Basic ${Buffer.from(`oauth2:${token}`, "utf8").toString("base64")}`;
   }
   if (provider === "azure-devops") {
-    if (normalizedHost !== "dev.azure.com") return null;
     const token =
       process.env.AZURE_DEVOPS_EXT_GIT_PAT?.trim() || process.env.SYSTEM_ACCESSTOKEN?.trim();
     if (!token) return null;
@@ -427,6 +442,27 @@ function getProviderAuthHeader(provider?: RepoProvider, host?: string): string |
     return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
   }
   return null;
+}
+
+/** Build the same transient host-scoped token environment for clone and watch fetches. */
+export function createGitAuthEnvironment(
+  repoInfo: RepoInfo,
+  cloneUrl: string,
+  baseEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv, GIT_TERMINAL_PROMPT: "0" };
+  if (!/^https:\/\//i.test(cloneUrl)) return env;
+  const cloneHost = resolveCloneHost(repoInfo, cloneUrl);
+  const authHeader = getProviderAuthHeader(repoInfo.provider, cloneHost);
+  if (!authHeader) return env;
+
+  const rawCount = env.GIT_CONFIG_COUNT?.trim();
+  const parsedCount = rawCount && /^\d+$/.test(rawCount) ? Number.parseInt(rawCount, 10) : NaN;
+  const existingCount = Number.isSafeInteger(parsedCount) ? parsedCount : 0;
+  env.GIT_CONFIG_COUNT = String(existingCount + 1);
+  env[`GIT_CONFIG_KEY_${existingCount}`] = `http.${new URL(cloneUrl).origin}/.extraheader`;
+  env[`GIT_CONFIG_VALUE_${existingCount}`] = authHeader;
+  return env;
 }
 
 /**
@@ -541,10 +577,7 @@ export async function cloneRepo(
     // helpers or gitconfig rewrites. CLI `--auth` explicitly opts in to the
     // operator's credential helpers/SSH/env tokens while keeping non-interactive.
     const cloneEnv: NodeJS.ProcessEnv = allowAuth
-      ? {
-          ...process.env,
-          GIT_TERMINAL_PROMPT: "0",
-        }
+      ? createGitAuthEnvironment(repoInfo, cloneUrl)
       : {
           ...process.env,
           GIT_TERMINAL_PROMPT: "0",
@@ -553,23 +586,6 @@ export async function cloneRepo(
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_SYSTEM: "/dev/null",
         };
-    // Pass HTTP auth headers through Git's env-config rather than argv (`-c`) so
-    // base64-encoded credentials are never exposed via process listings, and scope
-    // the extraheader key to the target HTTPS host.
-    if (allowAuth && !useSshClone && /^https:\/\//i.test(cloneUrl)) {
-      const cloneHost = resolveCloneHost(repoInfo, cloneUrl);
-      const authHeader = getProviderAuthHeader(repoInfo.provider, cloneHost);
-      if (authHeader) {
-        const rawCount = cloneEnv.GIT_CONFIG_COUNT?.trim();
-        const parsedCount =
-          rawCount && /^\d+$/.test(rawCount) ? Number.parseInt(rawCount, 10) : NaN;
-        const existingCount = Number.isSafeInteger(parsedCount) ? parsedCount : 0;
-        const configKey = cloneHost ? `http.https://${cloneHost}/.extraheader` : "http.extraheader";
-        cloneEnv.GIT_CONFIG_COUNT = String(existingCount + 1);
-        cloneEnv[`GIT_CONFIG_KEY_${existingCount}`] = configKey;
-        cloneEnv[`GIT_CONFIG_VALUE_${existingCount}`] = authHeader;
-      }
-    }
     await execFileAsync("git", cloneArgs, {
       timeout: CLONE_TIMEOUT_MS,
       env: cloneEnv,
@@ -615,9 +631,13 @@ export async function cloneRepo(
 async function scanDirectory(
   basePath: string,
   maxFiles: number,
-  options: { exclude?: string[]; subdir?: string } = {}
+  options: {
+    exclude?: string[];
+    subdir?: string;
+    onWalkError?: (path: string, error: NodeJS.ErrnoException) => void;
+  } = {}
 ): Promise<FileInfo[]> {
-  const { exclude = [], subdir } = options;
+  const { exclude = [], subdir, onWalkError } = options;
   if (!Number.isInteger(maxFiles) || maxFiles <= 0) {
     throw new Error(`Invalid maxFiles: ${maxFiles}. Use a positive integer.`);
   }
@@ -630,7 +650,7 @@ async function scanDirectory(
     ...exclude,
   ];
 
-  return walkRepositoryFiles(scanRoot, maxFiles, ignorePatterns);
+  return walkRepositoryFiles(scanRoot, maxFiles, ignorePatterns, onWalkError);
 }
 
 /**
@@ -1197,12 +1217,24 @@ async function readKeySourceFiles(
 export async function scanRepo(
   repoPath: string,
   maxFiles: number,
-  options: { exclude?: string[]; subdir?: string; probeTruncation?: boolean } = {}
+  options: {
+    exclude?: string[];
+    subdir?: string;
+    probeTruncation?: boolean;
+    onWalkError?: (path: string, error: NodeJS.ErrnoException) => void;
+  } = {}
 ): Promise<ScanResult> {
   // Strip the lookahead entry before deriving any evidence, not just before reporting.
   const scanLimit =
     options.probeTruncation && Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles + 1 : maxFiles;
-  const scanned = await scanDirectory(repoPath, scanLimit, options);
+  let scanWalkIncomplete = false;
+  const scanned = await scanDirectory(repoPath, scanLimit, {
+    ...options,
+    onWalkError: (path, error) => {
+      scanWalkIncomplete = true;
+      options.onWalkError?.(path, error);
+    },
+  });
   const scanTruncated = scanned.length > maxFiles;
   const files = scanTruncated ? scanned.slice(0, maxFiles) : scanned;
   // File paths from the validated walk are relative to the selected directory.
@@ -1279,6 +1311,7 @@ export async function scanRepo(
   return {
     files,
     ...(options.probeTruncation ? { scanTruncated } : {}),
+    ...(scanWalkIncomplete ? { scanWalkIncomplete: true } : {}),
     stack,
     monorepo,
     commands,

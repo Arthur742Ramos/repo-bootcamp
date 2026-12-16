@@ -107,7 +107,7 @@ function printReport(deps: DependencyAnalysis, repoName: string): void {
 export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions): Promise<void> {
   await withResolvedRepo(repoUrl, opts, "Dependency analysis failed", async (repoSource) => {
     const { scanRoot } = await resolveCommandScanScope(repoSource.path, opts);
-    const deps = await extractDependencies(scanRoot);
+    const deps = await extractDependencies(scanRoot, { repositoryRoot: repoSource.path });
 
     if (!deps) {
       if (opts.json) {

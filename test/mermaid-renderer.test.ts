@@ -7,7 +7,7 @@ import {
 } from "../src/web/client/mermaid-renderer.js";
 
 describe("Mermaid diagram parser (CSP-safe web renderer)", () => {
-  it("parses frontmatter-prefixed dependency flowcharts with subgraphs, shapes, entities, and invisible links", () => {
+  it("uses the source fallback for dependency flowcharts with group endpoints", () => {
     const code = `---
 config:
   flowchart:
@@ -26,27 +26,10 @@ graph TD
   APP --> Runtime
   APP -.->|dev| DevNode(["vitest"])
 `;
-    const parsed = parseMermaidDiagram(code);
-    expect(parsed?.kind).toBe("flowchart");
-    if (parsed?.kind !== "flowchart") throw new Error("expected flowchart");
-    expect(parsed.direction).toBe("TD");
-    expect(parsed.subgraphs.map((s) => s.label)).toEqual(["my-app", "Runtime Dependencies"]);
-    expect(parsed.nodes.map((n) => n.id)).toEqual(["APP", "Runtime_0", "Runtime_1", "DevNode"]);
-    const expressNode = parsed.nodes.find((n) => n.id === "Runtime_0");
-    expect(expressNode?.label).toBe("express & cors");
-    expect(parsed.nodes.find((n) => n.id === "APP")?.shape).toBe("cylinder");
-    expect(parsed.nodes.find((n) => n.id === "DevNode")?.shape).toBe("round");
-    expect(parsed.edges.find((e) => e.from === "Runtime_0" && e.to === "Runtime_1")?.style).toBe(
-      "invisible"
-    );
-    expect(parsed.edges.find((e) => e.to === "DevNode")).toMatchObject({
-      style: "dashed",
-      label: "dev",
-      arrow: true,
-    });
+    expect(parseMermaidDiagram(code)).toBeNull();
   });
 
-  it("excludes subgraph placeholder nodes for nested and forward-referenced subgraphs", () => {
+  it("uses the source fallback for nested-only groups and group endpoints", () => {
     const code = `graph TD
   APP[("my-app")] --> DependencyCategories
   subgraph DependencyCategories["Dependency Categories"]
@@ -62,22 +45,16 @@ graph TD
     Framework ~~~ Testing
   end
 `;
-    const parsed = parseMermaidDiagram(code);
-    expect(parsed?.kind).toBe("flowchart");
-    if (parsed?.kind !== "flowchart") throw new Error("expected flowchart");
-    expect(parsed.nodes.map((n) => n.id)).toEqual(["APP", "express", "vitest"]);
-    expect(parsed.edges).toContainEqual({
-      from: "APP",
-      to: "DependencyCategories",
-      style: "solid",
-      arrow: true,
-    });
-    expect(parsed.edges).toContainEqual({
-      from: "Framework",
-      to: "Testing",
-      style: "invisible",
-      arrow: false,
-    });
+    expect(parseMermaidDiagram(code)).toBeNull();
+  });
+
+  it("parses every node in a chained flowchart edge", () => {
+    const parsed = parseMermaidFlowchart(["flowchart TD", "A[Start] --> B[Process] --> C[End]"]);
+    expect(parsed?.nodes.map((node) => node.id)).toEqual(["A", "B", "C"]);
+    expect(parsed?.edges.map(({ from, to }) => [from, to])).toEqual([
+      ["A", "B"],
+      ["B", "C"],
+    ]);
   });
 
   it("parses sequence and pie diagrams and returns null for unsupported syntax", () => {

@@ -184,9 +184,10 @@ export async function runSecurityCommand(
           toolVersion: pkg.version,
           ...(subdir ? { subdir } : {}),
           scanTruncated,
+          scanWalkIncomplete: scan.scanWalkIncomplete === true,
         });
         console.log(JSON.stringify(sarif, null, 2));
-        if (scanTruncated || analysis.sourceFilesTruncated) {
+        if (scanTruncated || scan.scanWalkIncomplete || analysis.sourceFilesTruncated) {
           console.error(
             chalk.red(
               "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."

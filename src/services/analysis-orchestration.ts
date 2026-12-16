@@ -96,6 +96,30 @@ function fingerprintScan(scanResult: ScanResult): string {
   return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
 }
 
+export function createFactsCacheGenerationOptions(
+  repoPath: string,
+  scanResult: ScanResult,
+  options: BootcampOptions,
+  styleConfig: StyleConfig,
+  resolvedInputs: ReturnType<typeof resolveAnalysisInputs> = resolveAnalysisInputs(
+    repoPath,
+    options,
+    styleConfig
+  )
+): CacheGenerationOptions {
+  return {
+    focus: options.focus,
+    style: resolvedInputs.styleConfig.name,
+    model: options.model,
+    audience: options.audience,
+    maxFiles: options.maxFiles,
+    subdir: options.subdir,
+    exclude: options.exclude,
+    scanFingerprint: fingerprintScan(scanResult),
+    analysisFingerprint: `${resolvedInputs.fingerprint}:source-excerpts-v1`,
+  };
+}
+
 /**
  * Remove repository paths the model named that the checkout does not contain,
  * lowering confidence when any were invented. Runs on fresh and cached facts so
@@ -166,18 +190,13 @@ export async function orchestrateAnalysis({
   // instead of re-paying the model. A cache key needs a commit SHA; local
   // --no-clone runs without one simply skip the cache.
   const resolvedInputs = resolveAnalysisInputs(repoPath, options, styleConfig);
-  const generationOptions: CacheGenerationOptions = {
-    focus: options.focus,
-    style: resolvedInputs.styleConfig.name,
-    model: options.model,
-    audience: options.audience,
-    maxFiles: options.maxFiles,
-    subdir: options.subdir,
-    exclude: options.exclude,
-    scanFingerprint: fingerprintScan(scanResult),
-    // Older facts were generated without requests for source excerpts.
-    analysisFingerprint: `${resolvedInputs.fingerprint}:source-excerpts-v1`,
-  };
+  const generationOptions = createFactsCacheGenerationOptions(
+    repoPath,
+    scanResult,
+    options,
+    styleConfig,
+    resolvedInputs
+  );
   const cacheEligible = !options.noCache && Boolean(repoInfo.commitSha);
 
   if (cacheEligible) {
@@ -310,7 +329,8 @@ export async function prepareOutputDocuments({
         exclude: options.exclude,
         scanFingerprint: fingerprintScan(scanResult),
       },
-    }
+    },
+    repositoryRoot
   );
 
   let diffSummary: DiffSummary | null = null;
@@ -422,13 +442,25 @@ export async function prepareOutputDocuments({
   if (options.agentInstructions === "agents" || options.agentInstructions === "both") {
     documents.push({
       name: "AGENTS.md",
-      content: generateAgentInstructions(finalFacts, "agents", scanResult, repoInfo),
+      content: generateAgentInstructions(
+        finalFacts,
+        "agents",
+        scanResult,
+        repoInfo,
+        options.subdir
+      ),
     });
   }
   if (options.agentInstructions === "copilot" || options.agentInstructions === "both") {
     documents.push({
       name: "copilot-instructions.md",
-      content: generateAgentInstructions(finalFacts, "copilot", scanResult, repoInfo),
+      content: generateAgentInstructions(
+        finalFacts,
+        "copilot",
+        scanResult,
+        repoInfo,
+        options.subdir
+      ),
     });
   }
 

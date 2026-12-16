@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { markdownToHtml } from "../src/formatter.js";
@@ -183,10 +183,43 @@ describe(".NET and Java dependency extraction", () => {
     expect(deps).not.toBeNull();
     expect(deps!.packageManager).toBe("nuget");
     expect(deps!.runtime).toEqual([
-      { name: "Serilog", version: "4.1.0", type: "runtime" },
-      { name: "Newtonsoft.Json", version: "13.0.3", type: "runtime" },
+      { name: "Serilog", version: "4.1.0", type: "runtime", sourceFile: "App.csproj" },
+      {
+        name: "Newtonsoft.Json",
+        version: "13.0.3",
+        type: "runtime",
+        sourceFile: "App.csproj",
+      },
+      { name: "xunit", version: "2.9.2", type: "runtime", sourceFile: "App.csproj" },
     ]);
-    expect(deps!.dev).toEqual([{ name: "xunit", version: "2.9.2", type: "dev" }]);
+    expect(deps!.dev).toEqual([]);
+  });
+
+  it("uses parent Directory.Packages.props versions within the repository boundary", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-cpm-parent-"));
+    dirs.push(dir);
+    await mkdir(join(dir, "packages/api"), { recursive: true });
+    await writeFile(
+      join(dir, "Directory.Packages.props"),
+      `<Project><ItemGroup><PackageVersion Include="Serilog" Version="4.1.0" /></ItemGroup></Project>`,
+      "utf8"
+    );
+    await writeFile(
+      join(dir, "packages/api/App.csproj"),
+      `<Project><ItemGroup><PackageReference Include="Serilog" /></ItemGroup></Project>`,
+      "utf8"
+    );
+    const deps = await extractDependencies(join(dir, "packages/api"), {
+      repositoryRoot: dir,
+    });
+    expect(deps?.runtime).toEqual([
+      {
+        name: "Serilog",
+        version: "4.1.0",
+        type: "runtime",
+        sourceFile: "packages/api/App.csproj",
+      },
+    ]);
   });
 
   it("extracts Maven pom.xml dependencies with property substitution and ignores dependencyManagement", async () => {
@@ -296,6 +329,26 @@ describe(".NET and Java dependency extraction", () => {
     ]);
     expect(deps!.dev).toEqual([
       { name: "org.junit.jupiter:junit-jupiter", version: "5.11.0", type: "dev" },
+    ]);
+  });
+
+  it("accepts bare Groovy named-argument dependency declarations", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-deps-gradle-groovy-"));
+    dirs.push(dir);
+    await writeFile(
+      join(dir, "build.gradle"),
+      `dependencies {
+        implementation group: 'com.google.guava', name: 'guava', version: '33.3.1-jre'
+      }`,
+      "utf8"
+    );
+    const deps = await extractDependencies(dir);
+    expect(deps?.runtime).toEqual([
+      {
+        name: "com.google.guava:guava",
+        version: "33.3.1-jre",
+        type: "runtime",
+      },
     ]);
   });
 });

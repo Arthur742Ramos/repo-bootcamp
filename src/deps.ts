@@ -3,8 +3,11 @@
  * Extracts and visualizes dependencies from various package managers
  */
 
-import { readdir } from "fs/promises";
+import { realpath, stat } from "fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "path";
 import { readContainedFile } from "./fs-safe.js";
+import { walkRepositoryFiles } from "./scan-walk.js";
+import { SKIP_DIRS } from "./utils.js";
 import { isWellFormedSourceText, sourcePathCode } from "./source-links.js";
 import { scanTomlMetadata } from "./toml-metadata-scan.js";
 import { projectCargoDependencies } from "./cargo-projection.js";
@@ -14,6 +17,7 @@ import { isRootLocalRequirementReference } from "./root-requirement-admission.js
 import { isToolingOnlyPyproject } from "./tooling-pyproject.js";
 import { POETRY_METADATA_PREFIX, projectPoetryDependencies } from "./poetry-projection.js";
 import { tomlArrayBodies, tomlArrayStrings } from "./toml-string-scan.js";
+import type { FileInfo } from "./types.js";
 import categoryPatternsJson from "./data/category-patterns.json" with { type: "json" };
 
 /**
@@ -524,15 +528,43 @@ function buildCategories(deps: Dependency[]): DependencyCategory[] {
  */
 async function extractDotnetDependencies(
   repoPath: string,
-  onSource?: (source: string) => void
+  onSource?: (source: string) => void,
+  repositoryRoot: string = repoPath,
+  inventory?: readonly FileInfo[]
 ): Promise<DependencyAnalysis | null> {
+  const [selectedRoot, actualRepositoryRoot] = await Promise.all([
+    realpath(repoPath),
+    realpath(repositoryRoot),
+  ]);
+  const MAX_PROJECT_FILES = 500;
+  const MAX_MANIFEST_BYTES = 1_000_000;
+  const MAX_TOTAL_READ_BYTES = 10_000_000;
+  let totalReadBytes = 0;
+  const readManifest = async (root: string, path: string): Promise<string | null> => {
+    try {
+      const metadata = await stat(join(root, path));
+      if (
+        !metadata.isFile() ||
+        metadata.size > MAX_MANIFEST_BYTES ||
+        totalReadBytes + metadata.size > MAX_TOTAL_READ_BYTES
+      ) {
+        return null;
+      }
+      totalReadBytes += metadata.size;
+      return await readContainedFile(root, path);
+    } catch {
+      return null;
+    }
+  };
+  const sourcePath = (path: string): string =>
+    relative(actualRepositoryRoot, join(selectedRoot, path)).split(sep).join("/");
   const runtime: Dependency[] = [];
   const dev: Dependency[] = [];
   const seen = new Set<string>();
   const centralVersions = new Map<string, string>();
   const sources: string[] = [];
 
-  const add = (name: string, version: string, isDev: boolean): void => {
+  const add = (name: string, version: string, isDev: boolean, source: string): void => {
     const trimmed = name.trim();
     if (!trimmed) return;
     const key = trimmed.toLowerCase();
@@ -542,15 +574,42 @@ async function extractDotnetDependencies(
       name: trimmed,
       version: version.trim() || "*",
       type: isDev ? "dev" : "runtime",
+      sourceFile: source,
     };
     if (isDev) dev.push(entry);
     else runtime.push(entry);
   };
 
-  // Central Package Management versions (Directory.Packages.props)
-  try {
-    const cpm = stripXmlComments(await readContainedFile(repoPath, "Directory.Packages.props"));
-    sources.push("Directory.Packages.props");
+  // Find the nearest central package file from the selected root up to the
+  // repository boundary; monorepo packages commonly inherit it from above.
+  const centralCandidates: string[] = [];
+  let ancestor = selectedRoot;
+  while (true) {
+    const ancestorPath = relative(actualRepositoryRoot, ancestor);
+    if (isAbsolute(ancestorPath) || ancestorPath === ".." || ancestorPath.startsWith(`..${sep}`)) {
+      break;
+    }
+    const candidate = relative(actualRepositoryRoot, join(ancestor, "Directory.Packages.props"))
+      .split(sep)
+      .join("/");
+    centralCandidates.push(candidate);
+    if (ancestor === actualRepositoryRoot) break;
+    const parent = dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
+  let centralPath: string | undefined;
+  let centralContent: string | null = null;
+  for (const candidate of centralCandidates) {
+    centralContent = await readManifest(actualRepositoryRoot, candidate);
+    if (centralContent !== null) {
+      centralPath = candidate;
+      break;
+    }
+  }
+  if (centralContent !== null && centralPath) {
+    const cpm = stripXmlComments(centralContent);
+    sources.push(centralPath);
     for (const match of cpm.matchAll(
       /<PackageVersion\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageVersion>)/gi
     )) {
@@ -562,25 +621,27 @@ async function extractDotnetDependencies(
         centralVersions.set(name.toLowerCase(), version);
       }
     }
-  } catch {
-    // No Directory.Packages.props
   }
 
-  let projectFiles: string[];
-  try {
-    const entries = await readdir(repoPath, { withFileTypes: true });
-    projectFiles = entries
-      .filter((e) => e.isFile() && /\.(?:csproj|fsproj|vbproj)$/i.test(e.name))
-      .map((e) => e.name)
-      .sort((a, b) => a.localeCompare(b));
-  } catch {
-    projectFiles = [];
-  }
+  const projectFiles = (
+    inventory ??
+    (await walkRepositoryFiles(
+      selectedRoot,
+      MAX_PROJECT_FILES,
+      Array.from(SKIP_DIRS).flatMap((dir) => [`**/${dir}`, `**/${dir}/**`])
+    ))
+  )
+    .filter((file) => !file.isDirectory && /\.(?:csproj|fsproj|vbproj)$/i.test(file.path))
+    .map((file) => file.path)
+    .sort((a, b) => a.localeCompare(b));
 
   for (const projectFile of projectFiles) {
     try {
-      const content = stripXmlComments(await readContainedFile(repoPath, projectFile));
-      sources.push(projectFile);
+      const rawContent = await readManifest(selectedRoot, projectFile);
+      if (rawContent === null) continue;
+      const content = stripXmlComments(rawContent);
+      const declaringFile = sourcePath(projectFile);
+      sources.push(declaringFile);
       for (const match of content.matchAll(
         /<PackageReference\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageReference>)/gi
       )) {
@@ -595,13 +656,11 @@ async function extractDotnetDependencies(
           extractXmlTagText(body, "VersionOverride") ||
           centralVersions.get(name.toLowerCase()) ||
           "*";
-        const privateAssets = (
-          attrs.privateassets ||
-          extractXmlTagText(body, "PrivateAssets") ||
-          ""
-        ).toLowerCase();
-        const isDev = privateAssets === "all";
-        add(name, rawVersion, isDev);
+        const isDev =
+          attrs.developmentdependency === "true" ||
+          extractXmlTagText(body, "DevelopmentDependency")?.toLowerCase() === "true" ||
+          /(?:^|[/. -])(?:test|tests|build|tools?)(?:[/. -]|$)/i.test(projectFile);
+        add(name, rawVersion, isDev, declaringFile);
       }
     } catch {
       // Skip unreadable project file
@@ -610,12 +669,19 @@ async function extractDotnetDependencies(
 
   // Fallback to packages.config
   try {
-    const content = stripXmlComments(await readContainedFile(repoPath, "packages.config"));
-    sources.push("packages.config");
+    const rawContent = await readManifest(selectedRoot, "packages.config");
+    if (rawContent === null) throw new Error("Missing packages.config");
+    const content = stripXmlComments(rawContent);
+    sources.push(sourcePath("packages.config"));
     for (const match of content.matchAll(/<package\b([^>]*?)\/?>/gi)) {
       const attrs = parseXmlAttributes(match[1]);
       if (attrs.id) {
-        add(attrs.id, attrs.version || "*", attrs.developmentdependency === "true");
+        add(
+          attrs.id,
+          attrs.version || "*",
+          attrs.developmentdependency === "true",
+          sourcePath("packages.config")
+        );
       }
     }
   } catch {
@@ -625,7 +691,9 @@ async function extractDotnetDependencies(
   // If only Directory.Packages.props existed (e.g. root of a multi-project .NET repo)
   if (runtime.length === 0 && dev.length === 0 && centralVersions.size > 0) {
     try {
-      const cpm = stripXmlComments(await readContainedFile(repoPath, "Directory.Packages.props"));
+      if (centralContent === null || !centralPath)
+        throw new Error("Missing Directory.Packages.props");
+      const cpm = stripXmlComments(centralContent);
       for (const match of cpm.matchAll(
         /<PackageVersion\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageVersion>)/gi
       )) {
@@ -633,7 +701,7 @@ async function extractDotnetDependencies(
         const name = attrs.include || attrs.update;
         const version =
           attrs.version || (match[2] ? extractXmlTagText(match[2], "Version") : undefined) || "*";
-        if (name) add(name, version, false);
+        if (name) add(name, version, false, centralPath);
       }
     } catch {
       // Ignore
@@ -642,7 +710,7 @@ async function extractDotnetDependencies(
 
   const totalCount = runtime.length + dev.length;
   if (totalCount === 0) return null;
-  onSource?.(sources[0] ?? "Directory.Packages.props");
+  onSource?.(sources[0] ?? centralPath ?? "Directory.Packages.props");
   return {
     packageManager: "nuget",
     totalCount,
@@ -799,9 +867,10 @@ async function extractJavaDependencies(
       }
 
       const mapPattern =
-        /\b(implementation|api|runtimeOnly|compileOnly|testImplementation|testRuntimeOnly|testCompileOnly|annotationProcessor|kapt|ksp|compile|testCompile)\s*\(([^)]+)\)/g;
+        /\b(implementation|api|runtimeOnly|compileOnly|testImplementation|testRuntimeOnly|testCompileOnly|annotationProcessor|kapt|ksp|compile|testCompile)\s*(?:\(\s*([^)]+)\)|\s+([^\r\n]+))/g;
       for (const match of cleaned.matchAll(mapPattern)) {
-        const [, config, args] = match;
+        const [, config, parenthesizedArgs, bareArgs] = match;
+        const args = parenthesizedArgs ?? bareArgs ?? "";
         const group = /\bgroup\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1];
         const artifact = /\bname\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1];
         if (!group || !artifact) continue;
@@ -832,7 +901,10 @@ async function extractJavaDependencies(
 /**
  * Extract dependencies from the repository
  */
-export async function extractDependencies(repoPath: string): Promise<DependencyAnalysis | null> {
+export async function extractDependencies(
+  repoPath: string,
+  options: { repositoryRoot?: string; files?: readonly FileInfo[] } = {}
+): Promise<DependencyAnalysis | null> {
   // Keep each extractor's own precedence and parsing rules. Only combine
   // ecosystems that actually contribute records at the selected root.
   let pythonSource = "pyproject.toml";
@@ -858,9 +930,14 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
     },
     { result: await extractGoDependencies(repoPath), ecosystem: "go", sourceFile: "go.mod" },
     {
-      result: await extractDotnetDependencies(repoPath, (source) => {
-        dotnetSource = source;
-      }),
+      result: await extractDotnetDependencies(
+        repoPath,
+        (source) => {
+          dotnetSource = source;
+        },
+        options.repositoryRoot,
+        options.files
+      ),
       ecosystem: "dotnet",
       sourceFile: dotnetSource,
     },
@@ -891,7 +968,13 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
   const categoryMap = new Map<string, string[]>();
   for (const { result, ecosystem, sourceFile } of contributing) {
     for (const type of ["runtime", "dev", "peer"] as const) {
-      combined[type].push(...result![type].map((dep) => ({ ...dep, ecosystem, sourceFile })));
+      combined[type].push(
+        ...result![type].map((dep) => ({
+          ...dep,
+          ecosystem,
+          sourceFile: dep.sourceFile ?? sourceFile,
+        }))
+      );
     }
     for (const category of result!.categories) {
       const names = categoryMap.get(category.name) ?? [];

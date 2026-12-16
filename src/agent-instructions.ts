@@ -6,8 +6,12 @@
  * and CI/contribution guardrails.
  */
 
-import { evidenceUrl, verifyCitation } from "./evidence.js";
-import { markdownCodeSpan } from "./markdown-code.js";
+import {
+  isMultilineCode,
+  markdownCodeBlock,
+  markdownCommandName,
+  markdownCodeSpan,
+} from "./markdown-code.js";
 import { sourcePathCode } from "./source-links.js";
 import type { RepoFacts, RepoInfo, ScanResult } from "./types.js";
 
@@ -34,15 +38,17 @@ export function parseAgentInstructionsTarget(
 export function generateAgentInstructions(
   facts: RepoFacts,
   variant: "agents" | "copilot",
-  scanResult?: Pick<ScanResult, "files" | "keySourceFiles" | "monorepo">,
-  repoInfo?: RepoInfo
+  scanResult?: Pick<ScanResult, "files" | "keySourceFiles" | "monorepo" | "commands">,
+  repoInfo?: RepoInfo,
+  scope?: string
 ): string {
   const lines: string[] = [];
   const title = variant === "copilot" ? "# Copilot Instructions" : "# AGENTS.md";
+  const selectedScope = scope?.trim();
   const installNote =
     variant === "copilot"
-      ? "> Copy this file to `.github/copilot-instructions.md` in the target repository."
-      : "> Copy this file to `AGENTS.md` at the root of the target repository.";
+      ? `> Copy this file to \`.github/copilot-instructions.md\` in the target repository.${selectedScope ? ` These instructions cover \`${selectedScope}\`; paths and commands are relative to that package.` : ""}`
+      : `> Copy this file to \`${selectedScope ? `${selectedScope}/` : ""}AGENTS.md\` in the target repository.`;
 
   lines.push(title, "");
   lines.push(installNote, "");
@@ -79,29 +85,20 @@ export function generateAgentInstructions(
 
   // Verified runnable commands
   lines.push("## Commands", "");
-  if (facts.quickstart.commands.length > 0) {
-    lines.push("| Task | Command | Source |");
-    lines.push("|------|---------|--------|");
-    for (const cmd of facts.quickstart.commands.slice(0, 20)) {
-      const evidence = verifyCitation(cmd.evidence, scanResult);
-      const sourceCell =
-        evidence.status === "matched"
-          ? (() => {
-              const range =
-                evidence.lineStart === evidence.lineEnd
-                  ? String(evidence.lineStart)
-                  : `${evidence.lineStart}-${evidence.lineEnd}`;
-              const label = sourcePathCode(`${evidence.path}:${range}`, true);
-              const url = evidenceUrl(evidence, repoInfo);
-              return url ? `[${label}](${url})` : label;
-            })()
-          : sourcePathCode(cmd.source || "detected", true);
-      const safeName = cmd.name.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
-      const safeCmd = markdownCodeSpan(cmd.command.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " "));
-      lines.push(`| ${safeName} | ${safeCmd} | ${sourceCell} |`);
+  const discoveredCommands = scanResult?.commands ?? [];
+  if (discoveredCommands.length > 0) {
+    for (const cmd of discoveredCommands.slice(0, 20)) {
+      lines.push(
+        `- **${markdownCommandName(cmd.name)}** — ${sourcePathCode(cmd.source)}`,
+        "",
+        isMultilineCode(cmd.command)
+          ? markdownCodeBlock(cmd.command, "sh")
+          : markdownCodeSpan(cmd.command),
+        ""
+      );
     }
   } else {
-    lines.push("No runnable commands were automatically discovered; inspect the root manifests.");
+    lines.push("No runnable commands were discovered in the selected scan; inspect its manifests.");
   }
   lines.push("");
 

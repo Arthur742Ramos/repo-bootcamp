@@ -360,6 +360,8 @@ export interface ScanResult {
   files: FileInfo[];
   /** True when the opt-in scan cap probe found another entry. */
   scanTruncated?: boolean;
+  /** True when directory traversal skipped entries because a directory could not be read. */
+  scanWalkIncomplete?: boolean;
   stack: StackInfo;
   monorepo?: MonorepoInfo | null;
   commands: Command[];

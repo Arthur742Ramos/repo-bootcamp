@@ -24,6 +24,8 @@ export interface WatchOptions {
   verbose?: boolean;
   /** Allow destructive fallback to git reset --hard when ff merge fails */
   allowHardReset?: boolean;
+  /** Transient Git config environment used for authenticated remote fetches. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface WatchHandle {
@@ -34,6 +36,7 @@ export interface WatchHandle {
 export interface FetchUpdateOptions {
   /** Allow destructive fallback to git reset --hard when ff merge fails */
   allowHardReset?: boolean;
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -59,7 +62,7 @@ export async function fetchAndCheckUpdates(
   lastSha: string,
   options: FetchUpdateOptions = {}
 ): Promise<{ updated: boolean; newSha: string }> {
-  await execFileAsync("git", ["fetch", "origin"], { cwd: repoPath });
+  await execFileAsync("git", ["fetch", "origin"], { cwd: repoPath, env: options.env });
 
   let remoteSha: string;
   try {
@@ -128,6 +131,7 @@ export function startWatch(repoPath: string, opts: WatchOptions): WatchHandle {
       log("Checking for new commits...");
       const result = await fetchAndCheckUpdates(repoPath, lastSha, {
         allowHardReset: opts.allowHardReset,
+        env: opts.env,
       });
 
       if (result.updated) {

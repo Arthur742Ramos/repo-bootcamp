@@ -13,6 +13,9 @@ import pkg from "../package.json" with { type: "json" };
 
 import { generateAgentInstructions } from "./agent-instructions.js";
 import { readCache } from "./cache.js";
+import { createFactsCacheGenerationOptions } from "./services/analysis-orchestration.js";
+import { resolveRunConfiguration } from "./services/config-resolution.js";
+import { resolveScopedPackageManager } from "./scoped-package-manager.js";
 import { ownersForPath, parseCodeowners } from "./commands/owners-command.js";
 import { resolveCommandScanScope } from "./commands/_shared.js";
 import { detectCyclesInImportGraph, isTestFile, SOURCE_EXT } from "./cycles.js";
@@ -28,7 +31,7 @@ import { getRepoNameFromPath, isGitRepo, resolveLocalPath } from "./repo-resolve
 import { analyzeSecurityPatterns, getSecurityGrade } from "./security.js";
 import { scanRepositoryFiles } from "./services/clone-service.js";
 import { discoverTasks, suggestGettingStarted } from "./tasks.js";
-import type { RepoInfo } from "./types.js";
+import type { BootcampOptions, RepoInfo } from "./types.js";
 import { finiteOr, isPathInsideDir } from "./utils.js";
 
 const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
@@ -296,7 +299,10 @@ async function executeMcpTool(
       const health = computeRepoHealth(scan);
       const metrics = computeCodebaseMetrics(scan);
       const security = await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
-      const deps = await extractDependencies(scanRoot);
+      const deps = await extractDependencies(scanRoot, {
+        repositoryRoot: repoRoot,
+        files: scan.files,
+      });
       const radar = generateTechRadar(
         scan.stack,
         scan.files,
@@ -327,13 +333,19 @@ async function executeMcpTool(
     }
 
     case "repo_deps": {
-      const deps = await extractDependencies(scanRoot);
+      const deps = await extractDependencies(scanRoot, { repositoryRoot: repoRoot });
       return { repo: repoInfo.fullName, dependencies: deps };
     }
 
     case "repo_tasks": {
       const category = asString(rawArgs.category);
-      const allTasks = await discoverTasks(scanRoot);
+      const manager = await resolveScopedPackageManager({
+        repositoryRoot: repoRoot,
+        selectedRoot: scanRoot,
+      });
+      const allTasks = await discoverTasks(scanRoot, {
+        packageManager: manager.packageManager,
+      });
       const tasks = category ? allTasks.filter((t) => t.category === category) : allTasks;
       return {
         repo: repoInfo.fullName,
@@ -460,6 +472,7 @@ async function executeMcpTool(
         repo: repoInfo.fullName,
         codeownersPath,
         defaultOwners,
+        scanTruncated: scan.scanTruncated === true,
         areas,
         rules,
       };
@@ -467,12 +480,38 @@ async function executeMcpTool(
 
     case "repo_facts": {
       const scan = await scanRepositoryFiles(repoRoot, maxFiles, scanOpts);
-      const isUnscoped =
-        !normalizedSubdir && (!normalizedExclude || normalizedExclude.length === 0);
-      const cached =
-        repoInfo.commitSha && isUnscoped
-          ? await readCache(repoInfo.fullName, repoInfo.commitSha)
-          : null;
+      const cacheScan = await scanRepositoryFiles(repoRoot, 200, scanOpts);
+      const cacheOptions: BootcampOptions = {
+        branch: "",
+        focus: "all",
+        audience: "all",
+        output: "",
+        format: "markdown",
+        maxFiles: 200,
+        noClone: true,
+        verbose: false,
+        quiet: true,
+        fast: false,
+        subdir: scanOpts?.subdir,
+        exclude: normalizedExclude,
+        optionSource: {
+          focus: "default",
+          audience: "default",
+          maxFiles: "default",
+          model: "default",
+          style: "default",
+        },
+      };
+      const configuration = await resolveRunConfiguration(cacheOptions);
+      const generationOptions = createFactsCacheGenerationOptions(
+        scanRoot,
+        cacheScan,
+        cacheOptions,
+        configuration.styleConfig
+      );
+      const cached = repoInfo.commitSha
+        ? await readCache(repoInfo.fullName, repoInfo.commitSha, generationOptions)
+        : null;
       const facts = cached ?? buildDeterministicRepoFacts(repoInfo, scan);
       const includeAgents = rawArgs.includeAgentInstructions === true;
       return {
@@ -480,7 +519,15 @@ async function executeMcpTool(
         source: cached ? "cache" : "deterministic",
         facts,
         ...(includeAgents
-          ? { agentInstructions: generateAgentInstructions(facts, "agents", scan, repoInfo) }
+          ? {
+              agentInstructions: generateAgentInstructions(
+                facts,
+                "agents",
+                scan,
+                repoInfo,
+                normalizedSubdir
+              ),
+            }
           : {}),
       };
     }

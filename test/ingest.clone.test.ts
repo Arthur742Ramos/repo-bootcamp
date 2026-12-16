@@ -357,13 +357,15 @@ describe("cloneRepo hardening", () => {
         `Authorization: Basic ${Buffer.from(":ado_secret_test_pat", "utf8").toString("base64")}`
       );
 
-      // 8: Custom Azure DevOps host does not receive dev.azure.com PAT.
+      // 8: Explicitly mapped Azure DevOps hosts receive the PAT scoped to their endpoint.
       const customAdo = parseGitHubUrl("https://ado.corp.example/fabrikam/Northwind/_git/app", {
         customHosts: { "ado.corp.example": "azure-devops" },
       });
       await cloneRepo(customAdo, targetDir, undefined, false, { allowAuth: true });
-      expect(capturedCalls[8].env.GIT_CONFIG_COUNT).toBe("1");
-      expect(capturedCalls[8].env.GIT_CONFIG_KEY_1).toBeUndefined();
+      expect(capturedCalls[8].env.GIT_CONFIG_COUNT).toBe("2");
+      expect(capturedCalls[8].env.GIT_CONFIG_KEY_1).toBe(
+        "http.https://ado.corp.example/.extraheader"
+      );
     } finally {
       for (const key of envKeys) {
         if (savedEnv[key] === undefined) delete process.env[key];

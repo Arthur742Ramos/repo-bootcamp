@@ -793,7 +793,8 @@ describe("prepareOutputDocuments", () => {
           maxFiles: 13,
           exclude: ["**/generated/**"],
         }),
-      })
+      }),
+      undefined
     );
   });
 
@@ -815,7 +816,8 @@ describe("prepareOutputDocuments", () => {
       "/repo/packages/app",
       mockScanResult,
       progress,
-      expect.any(Object)
+      expect.any(Object),
+      "/repo"
     );
   });
 

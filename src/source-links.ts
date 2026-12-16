@@ -68,7 +68,18 @@ export function buildBlobUrl(repoInfo: RepoInfo | undefined, filePath: string): 
   // A model-provided path must not navigate out of the selected package.
   if (segments.includes("..")) return null;
   const encoded = segments.map(encodeSegment).join("/");
-  const base = `https://${repoInfo.host}/${repoInfo.owner}/${repoInfo.repo}`;
+  if (!repoInfo.url || !isWellFormedSourceText(repoInfo.url)) return null;
+  let endpoint = `https://${repoInfo.host}`;
+  try {
+    const url = new URL(repoInfo.url);
+    if (url.hostname.toLowerCase() === repoInfo.host.toLowerCase()) endpoint = url.origin;
+  } catch {
+    return null;
+  }
+  const base =
+    repoInfo.provider === "azure-devops"
+      ? repoInfo.url.replace(/\/+$/, "")
+      : `${endpoint}/${repoInfo.owner}/${repoInfo.repo}`;
   // Tag checkouts report detached HEAD; link the concrete analyzed content.
   const sourceRef =
     repoInfo.branch === "HEAD" && repoInfo.commitSha ? repoInfo.commitSha : repoInfo.branch;

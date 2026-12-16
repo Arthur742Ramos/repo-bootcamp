@@ -551,6 +551,17 @@ describe("analyzeSecurityPatterns", () => {
     expect(exhaustive.findings.some((f) => f.file === "src/mod54.ts")).toBe(true);
   });
 
+  it("marks the scan incomplete when an oversized source file is skipped", async () => {
+    const files = await setupTestRepo({ "src/large.ts": `// ${"x".repeat(100_001)}\n` });
+    const result = await analyzeSecurityPatterns(testDir, files, undefined, {
+      maxSourceFiles: Infinity,
+    });
+    expect(result.sourceFilesScanned).toBe(0);
+    expect(result.sourceFilesTruncated).toBe(true);
+    const sarif = buildSecuritySarifLog(result, { toolVersion: "1.0.0" });
+    expect(sarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+  });
+
   it("deducts score for security findings", async () => {
     const files = await setupTestRepo({
       "src/bad.ts": 'const password = "hardcoded123";',
@@ -853,6 +864,15 @@ describe("buildSecuritySarifLog", () => {
         message: { text: expect.stringContaining("--max-files") },
       }),
     ]);
+
+    const unreadableDirectory = buildSecuritySarifLog(baseAnalysis(), {
+      toolVersion: "1.0.0",
+      scanWalkIncomplete: true,
+    });
+    expect(unreadableDirectory.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(
+      unreadableDirectory.runs[0].invocations[0].toolExecutionNotifications?.[0].message.text
+    ).toContain("unreadable directories");
 
     const sourceTruncated = buildSecuritySarifLog(baseAnalysis({ sourceFilesTruncated: true }), {
       toolVersion: "1.0.0",

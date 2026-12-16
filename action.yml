@@ -93,7 +93,7 @@ runs:
       run: |
         set -euo pipefail
         RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
-        REPORT_FILE="$RUNNER_TEMP/bootcamp-scan.json"
+        REPORT_FILE="$(mktemp "$RUNNER_TEMP/bootcamp-scan.XXXXXX")"
         ARGS=(scan "$RESOLVED_TARGET" --json --max-files "$MAX_FILES")
         if [ -n "$SUBDIR" ]; then
           ARGS+=(--subdir "$SUBDIR")
@@ -138,14 +138,16 @@ runs:
         set -euo pipefail
         RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
         mkdir -p "$(dirname "$SARIF_FILE")"
-        TMP_SARIF="$RUNNER_TEMP/bootcamp-security.sarif"
+        TMP_SARIF="$(mktemp "$RUNNER_TEMP/bootcamp-security.XXXXXX")"
         ARGS=(security "$RESOLVED_TARGET" --format sarif --max-files "$MAX_FILES")
         if [ -n "$SUBDIR" ]; then
           ARGS+=(--subdir "$SUBDIR")
         fi
-        node "$ACTION_PATH/dist/cli.js" "${ARGS[@]}" > "$TMP_SARIF"
+        SARIF_STATUS=0
+        node "$ACTION_PATH/dist/cli.js" "${ARGS[@]}" > "$TMP_SARIF" || SARIF_STATUS=$?
         mv "$TMP_SARIF" "$SARIF_FILE"
         echo "sarif-path=$SARIF_FILE" >> "$GITHUB_OUTPUT"
+        exit "$SARIF_STATUS"
 
     - name: Summarize pull request onboarding impact
       if: always() && !cancelled() && github.event_name == 'pull_request' && inputs.pr-summary == 'true'
@@ -156,6 +158,7 @@ runs:
         SUBDIR: ${{ inputs.subdir }}
         MAX_FILES: ${{ inputs.max-files }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_REPORT: ${{ steps.scan.outputs.report-path }}
       run: |
         set -euo pipefail
         RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
@@ -166,12 +169,19 @@ runs:
         BASE_DIR="$RUNNER_TEMP/bootcamp-pr-base"
         git -C "$RESOLVED_TARGET" worktree add --detach "$BASE_DIR" "$BASE_SHA"
         trap 'git -C "$RESOLVED_TARGET" worktree remove --force "$BASE_DIR"' EXIT
+        BASE_REPORT="$(mktemp "$RUNNER_TEMP/bootcamp-base.XXXXXX")"
+        if [ -z "$HEAD_REPORT" ] || [ ! -s "$HEAD_REPORT" ]; then
+          echo "Skipping PR onboarding summary because the initial head scan report is unavailable."
+          exit 0
+        fi
         BASE_ARGS=(scan "$BASE_DIR" --json --max-files "$MAX_FILES")
-        HEAD_ARGS=(scan "$RESOLVED_TARGET" --json --max-files "$MAX_FILES")
         if [ -n "$SUBDIR" ]; then
           BASE_ARGS+=(--subdir "$SUBDIR")
-          HEAD_ARGS+=(--subdir "$SUBDIR")
         fi
-        node "$ACTION_PATH/dist/cli.js" "${BASE_ARGS[@]}" > "$RUNNER_TEMP/bootcamp-base.json"
-        node "$ACTION_PATH/dist/cli.js" "${HEAD_ARGS[@]}" > "$RUNNER_TEMP/bootcamp-head.json"
-        node "$ACTION_PATH/scripts/onboarding-impact.mjs" "$RUNNER_TEMP/bootcamp-base.json" "$RUNNER_TEMP/bootcamp-head.json" >> "$GITHUB_STEP_SUMMARY"
+        BASE_SCAN_STATUS=0
+        node "$ACTION_PATH/dist/cli.js" "${BASE_ARGS[@]}" > "$BASE_REPORT" || BASE_SCAN_STATUS=$?
+        if [ "$BASE_SCAN_STATUS" -ne 0 ] || [ ! -s "$BASE_REPORT" ]; then
+          echo "Skipping PR onboarding summary because the base scan did not produce a complete report."
+          exit 0
+        fi
+        node "$ACTION_PATH/scripts/onboarding-impact.mjs" "$BASE_REPORT" "$HEAD_REPORT" >> "$GITHUB_STEP_SUMMARY"

@@ -1,8 +1,10 @@
 import chalk from "chalk";
+import { relative, sep } from "path";
 
 import { resolveRepo, type RepoSource } from "../repo-resolver.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
 import { resolveScanRoot } from "../services/scan-scope.js";
+import { loadConfig } from "../plugins.js";
 import type { RepoProvider } from "../types.js";
 
 /** Scan-scoping options shared across standalone report commands. */
@@ -36,6 +38,9 @@ export async function resolveCommandScanScope(
   };
   normalizeScanScope(scope);
   const scanRoot = scope.subdir ? await resolveScanRoot(repoRoot, scope.subdir) : repoRoot;
+  const canonicalSubdir = scope.subdir
+    ? relative(repoRoot, scanRoot).split(sep).join("/")
+    : undefined;
   const scanOpts =
     scope.subdir || scope.exclude
       ? {
@@ -43,7 +48,7 @@ export async function resolveCommandScanScope(
           ...(scope.exclude ? { exclude: scope.exclude } : {}),
         }
       : undefined;
-  return { scanRoot, subdir: scope.subdir, exclude: scope.exclude, scanOpts };
+  return { scanRoot, subdir: canonicalSubdir, exclude: scope.exclude, scanOpts };
 }
 
 /** The subset of command options the shared repo lifecycle needs. */
@@ -94,11 +99,13 @@ export async function withResolvedRepo(
 ): Promise<void> {
   let repoSource: RepoSource;
   try {
+    const config = await loadConfig();
+    const customHosts = { ...config?.hosts, ...opts.customHosts };
     const resolveOpts =
-      opts.auth || opts.customHosts
+      opts.auth || Object.keys(customHosts).length > 0
         ? {
             ...(opts.auth ? { allowAuth: true } : {}),
-            ...(opts.customHosts ? { customHosts: opts.customHosts } : {}),
+            ...(Object.keys(customHosts).length > 0 ? { customHosts } : {}),
           }
         : undefined;
     repoSource = resolveOpts

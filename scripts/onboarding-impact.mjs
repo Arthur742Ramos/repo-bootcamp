@@ -24,6 +24,12 @@ function validate(report) {
     if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 100) {
       throw new Error(`Invalid ${key} score.`);
     }
+    if (
+      (report.scanTruncated !== undefined && typeof report.scanTruncated !== "boolean") ||
+      (report.scanWalkIncomplete !== undefined && typeof report.scanWalkIncomplete !== "boolean")
+    ) {
+      throw new Error("Invalid scan completeness metadata.");
+    }
   }
   if (!Array.isArray(report.health?.checks)) throw new Error("Missing health checks.");
   const checks = new Map();
@@ -44,6 +50,18 @@ function validate(report) {
 function summary(base, head) {
   const baseChecks = validate(base);
   const headChecks = validate(head);
+  const incomplete = (report) =>
+    report.scanTruncated === true ||
+    report.scanWalkIncomplete === true ||
+    report.security?.sourceFilesTruncated === true;
+  if (incomplete(base) || incomplete(head)) {
+    return [
+      "## Onboarding impact",
+      "",
+      "Comparison skipped because the base or pull-request scan was incomplete.",
+      "",
+    ].join("\n");
+  }
   if (
     baseChecks.size !== headChecks.size ||
     [...baseChecks.keys()].some((id) => !headChecks.has(id))

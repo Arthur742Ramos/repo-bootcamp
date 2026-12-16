@@ -1,6 +1,7 @@
 import chalk from "chalk";
 
 import { parseGitHubUrl } from "../ingest.js";
+import { loadConfig } from "../plugins.js";
 import { quickAsk, runInteractiveMode } from "../interactive.js";
 import { isLocalPath, resolveRepo, type RepoSource } from "../repo-resolver.js";
 import {
@@ -49,6 +50,8 @@ export async function runAskCommand(
   let repoSource: RepoSource | null = null;
   const useLocalRepo = Boolean(options.noClone || isLocalPath(repoUrl));
   try {
+    const configuredHosts = await loadConfig();
+    const customHosts = { ...configuredHosts?.hosts, ...options.customHosts };
     if (useLocalRepo) {
       if (!isLocalPath(repoUrl)) {
         throw new Error("--no-clone requires a local directory path (for example: ./my-repo)");
@@ -57,9 +60,10 @@ export async function runAskCommand(
       repoInfo = repoSource.repoInfo;
       status(chalk.gray(`Repository: ${repoSource.path}`));
     } else {
-      repoInfo = options.customHosts
-        ? parseGitHubUrl(repoUrl, { customHosts: options.customHosts })
-        : parseGitHubUrl(repoUrl);
+      repoInfo =
+        Object.keys(customHosts).length > 0
+          ? parseGitHubUrl(repoUrl, { customHosts })
+          : parseGitHubUrl(repoUrl);
       status(chalk.gray(`Repository: ${repoInfo.fullName}`));
     }
   } catch (error: unknown) {

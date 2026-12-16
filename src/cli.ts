@@ -60,6 +60,10 @@ const VERSION = pkg.version;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const program = new Command();
+const accumulateHostProvider = (value: string, previous: string[] = []): string[] => [
+  ...previous,
+  value,
+];
 
 interface MainActionOptions {
   [key: string]: unknown;
@@ -452,8 +456,10 @@ function registerScanCommand(config: {
     .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
     .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
     .option(
-      "--host-provider <spec...>",
-      "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+      "--host-provider <spec>",
+      "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+      accumulateHostProvider,
+      []
     )
     .option("--check", config.checkHelp)
     .option(
@@ -591,8 +597,10 @@ program
   )
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("-w, --watch", "Watch mode: re-run analysis when target repo gets new commits")
   .option(
@@ -661,6 +669,11 @@ program
       process.exit(1);
     }
 
+    if (options.noAi && options.interactive) {
+      console.error(chalk.red("--no-ai cannot be used with --interactive."));
+      process.exit(1);
+    }
+
     if (!["onboarding", "architecture", "contributing", "all"].includes(options.focus)) {
       console.error(chalk.red(`Invalid focus: ${options.focus}`));
       process.exit(1);
@@ -700,8 +713,10 @@ program
   .option("--no-clone", "Use a local directory path instead of cloning")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
   .option(
@@ -817,8 +832,10 @@ program
   .option("--subdir <path>", "Inspect documentation only in this repository directory")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, _rawOpts, command: Command) => {
@@ -890,8 +907,10 @@ program
   .option("--subdir <path>", "Inspect dependencies only in this repository directory")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the dependency analysis as JSON for machine consumption")
   .option("--diagram", "Print the Mermaid dependency graph instead of the human-readable report")
@@ -927,8 +946,10 @@ program
   .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option(
     "--check",
@@ -983,8 +1004,10 @@ program
   .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the impact analysis as JSON for machine consumption")
   .option(
@@ -1028,8 +1051,10 @@ program
   .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the coupling map as JSON for machine consumption")
   .option("--top <number>", "How many entries to show per section", parsePositiveCount, 12)
@@ -1070,8 +1095,10 @@ program
   .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the cycle report as JSON for machine consumption")
   .option(
@@ -1126,8 +1153,10 @@ program
   .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the ownership map as JSON for machine consumption")
   .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
@@ -1162,8 +1191,10 @@ program
   .option("--subdir <path>", "Discover tasks in a repository directory")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the discovered tasks as JSON for machine consumption")
   .option(
@@ -1223,8 +1254,10 @@ program
   .option("--subdir <path>", "Inspect toolchain declarations only in this repository directory")
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
-    "--host-provider <spec...>",
-    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)"
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("--json", "Output the preflight report as JSON for machine consumption")
   .option("--keep-temp", "Keep temporary clone directory")

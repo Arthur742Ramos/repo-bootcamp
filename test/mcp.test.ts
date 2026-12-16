@@ -17,8 +17,11 @@ vi.mock("os", async (importOriginal) => {
 });
 
 import { writeCache } from "../src/cache.js";
+import { createFactsCacheGenerationOptions } from "../src/services/analysis-orchestration.js";
+import { resolveRunConfiguration } from "../src/services/config-resolution.js";
+import { scanRepositoryFiles } from "../src/services/clone-service.js";
 import { handleMcpMessage, MCP_TOOLS, startMcpServer } from "../src/mcp.js";
-import type { RepoFacts } from "../src/types.js";
+import type { BootcampOptions, RepoFacts } from "../src/types.js";
 
 const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
@@ -258,7 +261,34 @@ describe("MCP stdio server", () => {
     const { stdout: shaOut } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repo });
     const commitSha = shaOut.trim();
     const repoFullName = `local/${basename(await realpath(repo))}`;
-    await writeCache(repoFullName, commitSha, makeCachedFacts(repoFullName));
+    const scan = await scanRepositoryFiles(repo, 200);
+    const cacheOptions: BootcampOptions = {
+      branch: "",
+      focus: "all",
+      audience: "all",
+      output: "",
+      format: "markdown",
+      maxFiles: 200,
+      noClone: true,
+      verbose: false,
+      quiet: true,
+      fast: false,
+      optionSource: {
+        focus: "default",
+        audience: "default",
+        maxFiles: "default",
+        model: "default",
+        style: "default",
+      },
+    };
+    const config = await resolveRunConfiguration(cacheOptions);
+    const generationOptions = createFactsCacheGenerationOptions(
+      repo,
+      scan,
+      cacheOptions,
+      config.styleConfig
+    );
+    await writeCache(repoFullName, commitSha, makeCachedFacts(repoFullName), generationOptions);
 
     // Unscoped request still hits the whole-repo cache.
     const unscopedResp = await handleMcpMessage(

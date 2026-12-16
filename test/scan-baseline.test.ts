@@ -12,7 +12,12 @@ import {
   type ScanSnapshot,
 } from "../src/scan-baseline.js";
 
-const metadata = { schemaVersion: 1, analyzerVersion: "2.0.0", maxFiles: 500 };
+const metadata = {
+  schemaVersion: 2,
+  analyzerVersion: "2.0.0",
+  maxFiles: 500,
+  scope: { exclude: [] as string[] },
+};
 function snapshot(): ScanSnapshot {
   return {
     metadata: { ...metadata },
@@ -56,7 +61,7 @@ describe("scan baseline validation", () => {
     expect(() => parseScanSnapshot(input, metadata)).toThrow("missing scan metadata");
   });
   it.each([
-    { schemaVersion: 2 },
+    { schemaVersion: 3 },
     { analyzerVersion: "2.0.1" },
     { maxFiles: 100 },
     { maxFiles: "500" },
@@ -64,6 +69,17 @@ describe("scan baseline validation", () => {
     expect(() =>
       parseScanSnapshot({ ...snapshot(), metadata: { ...metadata, ...change } }, metadata)
     ).toThrow("incompatible");
+  });
+  it("rejects baselines generated with a different package or exclusion scope", () => {
+    expect(() =>
+      parseScanSnapshot(
+        {
+          ...snapshot(),
+          metadata: { ...metadata, scope: { subdir: "packages/a", exclude: ["dist/**"] } },
+        },
+        metadata
+      )
+    ).toThrow("scan scope");
   });
   it.each([NaN, Infinity, -1, 101, "70", null])("rejects invalid scores: %j", (value) => {
     const input = snapshot();

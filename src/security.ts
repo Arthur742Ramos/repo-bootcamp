@@ -310,14 +310,17 @@ export async function analyzeSecurityPatterns(
   }
 
   // Scan source files for security patterns and concerns
-  const sourceFiles = files.filter(
+  const candidateSourceFiles = files.filter(
     (f) =>
       !f.isDirectory &&
       /\.(ts|js|tsx|jsx|py|go|rs|java)$/.test(f.path) &&
       !f.path.includes("node_modules") &&
-      !f.path.includes(".min.") &&
-      f.size < MAX_SECURITY_FILE_SIZE
+      !f.path.includes(".min.")
   );
+  const hasOversizedSourceFiles = candidateSourceFiles.some(
+    (file) => file.size >= MAX_SECURITY_FILE_SIZE
+  );
+  const sourceFiles = candidateSourceFiles.filter((file) => file.size < MAX_SECURITY_FILE_SIZE);
 
   // Rank the most security-relevant files first so the MAX_SECURITY_SCAN_FILES cap
   // samples config/auth/db/secret code instead of whatever order the walker yielded.
@@ -422,7 +425,7 @@ export async function analyzeSecurityPatterns(
 
   analysis.authPatterns = Array.from(authPatternMap.values());
   analysis.sourceFilesScanned = sourceFilesScanned;
-  if (sourceFilesScanned < sourceFiles.length) {
+  if (hasOversizedSourceFiles || sourceFilesScanned < sourceFiles.length) {
     analysis.sourceFilesTruncated = true;
   }
   if (serverEvidence) analysis.servesHttp = true;
