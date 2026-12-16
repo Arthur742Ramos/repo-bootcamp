@@ -4,7 +4,8 @@ Thank you for your interest in contributing to Repo Bootcamp! This document prov
 
 ## Code of Conduct
 
-By participating in this project, you agree to maintain a respectful and inclusive environment for everyone.
+By participating in this project, you agree to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
+Report suspected vulnerabilities privately using the [security policy](./SECURITY.md).
 
 ## How to Contribute
 

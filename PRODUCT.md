@@ -14,7 +14,7 @@ product
 
 ## Product Purpose
 
-Repo Bootcamp turns any public GitHub, GitLab, or Bitbucket repository into a Day-1 onboarding kit in under 60 seconds. It uses the GitHub Copilot SDK's agentic capabilities — Claude autonomously explores the codebase with file/search tools rather than dumping context — to produce 14+ interconnected, schema-validated markdown documents (overview, onboarding, architecture, codemap, first tasks, runbook, dependencies, security, tech radar, metrics, health) plus security and onboarding-risk scoring and Mermaid diagrams.
+Repo Bootcamp turns any public GitHub, GitLab, or Bitbucket repository into a Day-1 onboarding kit in under 60 seconds. It uses the Microsoft Copilot SDK's agentic capabilities — Claude autonomously explores the codebase with file/search tools rather than dumping context — to produce 14+ interconnected, schema-validated markdown documents (overview, onboarding, architecture, codemap, first tasks, runbook, dependencies, security, tech radar, metrics, health) plus security and onboarding-risk scoring and Mermaid diagrams.
 
 Success looks like a newcomer going from "I'm lost" to a productive first contribution without consuming a senior engineer's week. The project doubles as a flagship showcase of the Copilot SDK for building agentic developer tools.
 

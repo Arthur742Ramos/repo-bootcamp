@@ -96,6 +96,8 @@ describe("getRepoTools", () => {
     for (const tool of tools) {
       expect(tool.description).toBeTruthy();
       expect(typeof tool.handler).toBe("function");
+      expect(tool.skipPermission).toBe(true);
+      expect(tool.defer).toBe("never");
     }
   });
 });
@@ -265,6 +267,7 @@ describe("read_file tool", () => {
 describe("list_files tool", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mockRealpath.mockImplementation(async (path: any) => path);
   });
 
   function makeDirent(name: string, isDir: boolean) {
@@ -403,6 +406,23 @@ describe("list_files tool", () => {
     expect((result as any).textResultForLlm).toContain("Error listing files in nonexistent");
   });
 
+  it("rejects a symlinked directory outside the repository before listing it", async () => {
+    const ctx = makeContext();
+    const tool = getTool(ctx, "list_files");
+    mockRealpath.mockImplementation(async (path: any) =>
+      path === "/test/repo" ? "/test/repo" : "/outside"
+    );
+    mockReaddir.mockResolvedValue([makeDirent("private.txt", false)] as any);
+
+    const result = await tool.handler({ path: "linked" }, {} as any);
+
+    expect(result).toMatchObject({
+      resultType: "failure",
+      textResultForLlm: expect.stringContaining("Path escapes repository root"),
+    });
+    expect(mockReaddir).not.toHaveBeenCalled();
+  });
+
   it("scans recursively", async () => {
     const ctx = makeContext();
     const tool = getTool(ctx, "list_files");
@@ -451,6 +471,7 @@ describe("list_files tool", () => {
 describe("search tool", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mockRealpath.mockImplementation(async (path: any) => path);
   });
 
   // execFile is promisified, so mock must call the callback
@@ -631,6 +652,23 @@ describe("search tool", () => {
     expect((result as any).textResultForLlm).toContain("invalid file pattern");
     expect(mockExecFile).not.toHaveBeenCalled();
   });
+
+  it("rejects a symlinked search target outside the repository before invoking ripgrep", async () => {
+    const ctx = makeContext();
+    const tool = getTool(ctx, "search");
+    mockRealpath.mockImplementation(async (path: any) =>
+      path === "/test/repo" ? "/test/repo" : "/outside/private.txt"
+    );
+    mockExecFileSuccess("outside/private.txt:1:secret\n");
+
+    const result = await tool.handler({ path: "linked/private.txt", pattern: ".*" }, {} as any);
+
+    expect(result).toMatchObject({
+      resultType: "failure",
+      textResultForLlm: expect.stringContaining("Path escapes repository root"),
+    });
+    expect(mockExecFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("get_repo_metadata tool", () => {
@@ -754,6 +792,25 @@ describe("get_repo_metadata tool", () => {
     expect((result as any).textResultForLlm).toContain("Total files: 1");
     // readdir should only be called once (root), not for skipped dirs
     expect(mockReaddir).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not stat symlink entries outside the repository", async () => {
+    const ctx = makeContext();
+    const tool = getTool(ctx, "get_repo_metadata");
+    mockReaddir.mockResolvedValueOnce([
+      { ...makeDirent("linked", false), isSymbolicLink: () => true },
+    ] as any);
+    mockStat.mockResolvedValue({ size: 123 } as any);
+    mockExecFile.mockImplementation((_cmd: any, _args: any, _opts: any, cb?: any) => {
+      const callback = cb || _opts;
+      if (typeof callback === "function") callback(null, { stdout: "", stderr: "" });
+      return {} as any;
+    });
+
+    const result = await tool.handler({}, {} as any);
+
+    expect(result).toMatchObject({ resultType: "success" });
+    expect(mockStat).not.toHaveBeenCalled();
   });
 
   it("recurses into non-excluded directories", async () => {

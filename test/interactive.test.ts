@@ -9,11 +9,12 @@ import type { RepoInfo, ScanResult, RepoFacts } from "../src/types.js";
 const mockCreateSession = vi.fn();
 const mockStop = vi.fn();
 
-vi.mock("@github/copilot-sdk", () => ({
+vi.mock("@microsoft/copilot-sdk", () => ({
   CopilotClient: class {
     createSession = mockCreateSession;
     stop = mockStop;
   },
+  RuntimeConnection: { forSpawnedStdio: () => ({ kind: "spawned-stdio" }) },
   SessionEvent: {},
 }));
 
@@ -103,12 +104,12 @@ describe("InteractiveSession", () => {
     );
     expect(mockCreateSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        streaming: true,
+        events: { streaming: true },
         model: "claude-sonnet-4.6",
         systemMessage: {
           content: expect.stringContaining("expert assistant"),
         },
-        tools: expect.any(Array),
+        tools: expect.objectContaining({ definitions: expect.any(Array) }),
       })
     );
     expect(mockSession.sendAndWait).toHaveBeenCalledWith(
@@ -117,6 +118,29 @@ describe("InteractiveSession", () => {
       }),
       120000
     );
+  });
+
+  it("captures citations from SDK v2 tool execution events", async () => {
+    let handler: ((event: Record<string, any>) => void) | undefined;
+    mockSession.on.mockImplementation((cb) => {
+      handler = cb;
+    });
+    mockSession.sendAndWait.mockImplementationOnce(async () => {
+      handler?.({
+        type: "tool.execution_start",
+        data: { toolName: "custom:read_file", arguments: { path: "src/new.ts" } },
+      });
+      handler?.({
+        type: "tool.execution_start",
+        data: { toolName: "search", arguments: { path: "src/ignored.ts" } },
+      });
+    });
+    const session = new InteractiveSession("/repo", repoInfo, scanResult);
+    await session.initialize();
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    await session.ask("What changed?");
+    writeSpy.mockRestore();
+    expect(session.getTranscript().messages[1].citations).toEqual(["src/new.ts"]);
   });
 
   it("captures responses and citations", async () => {

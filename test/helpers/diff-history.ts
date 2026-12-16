@@ -87,7 +87,7 @@ export async function createDiffHistory(base: string, extraMainCommits = 0) {
     [2, feature],
     [3, unrelated],
   ] as const)
-    fixtureGit(remote, ["update-ref", `refs/pull/${number}/head`, sha]);
+    fixtureGit(base, ["--git-dir", remote, "update-ref", `refs/pull/${number}/head`, sha]);
   return { repo, remote, ancestor, main, readme, feature, unrelated };
 }
 
@@ -170,6 +170,6 @@ export async function createMergedDiffHistory(base: string, crossed = false, top
   const feature = fixtureGit(repo, ["rev-parse", "HEAD"]);
   fixtureGit(repo, ["checkout", "main"]);
   fixtureGit(base, ["clone", "--bare", "--no-local", repo, remote]);
-  fixtureGit(remote, ["update-ref", "refs/pull/1/head", feature]);
+  fixtureGit(base, ["--git-dir", remote, "update-ref", "refs/pull/1/head", feature]);
   return { repo, remote, ancestor, newerBase, main, readme: feature, feature, unrelated: feature };
 }

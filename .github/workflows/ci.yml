@@ -97,6 +97,18 @@ jobs:
       - name: Run tests
         run: npm test
 
+  test-macos:
+    name: Test (macOS, Node 24)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: "npm"
+      - run: npm ci
+      - run: npm test
+
   e2e:
     name: E2E
     runs-on: ubuntu-latest
@@ -149,9 +161,7 @@ jobs:
         run: npm ci
 
       - name: Run CLI end-to-end tests
-        # Bound concurrent tsx/CLI startup on Windows runner CPUs. Individual
-        # fixture process timeouts and behavioral assertions remain unchanged.
-        run: npm run test:e2e:cli -- --maxWorkers=2
+        run: npm run test:e2e:cli
 
   lint:
     name: Lint

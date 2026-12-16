@@ -1,17 +1,19 @@
 /**
  * Copilot SDK Agent for Repo Analysis
- * Uses GitHub Copilot SDK with agentic tool-calling to analyze repositories
+ * Uses Microsoft Copilot SDK with agentic tool-calling to analyze repositories
  */
 
 import chalk from "chalk";
 import * as fs from "fs";
 import * as path from "path";
 import { createHash } from "crypto";
+import type { Tool } from "@microsoft/copilot-sdk";
 import type {
   AnalyzeRepoDependencies,
   BootcampOptions,
   LlmClient,
   LlmSession,
+  LlmSessionConfig,
   LlmSessionEvent,
   RepoFacts,
   RepoInfo,
@@ -889,8 +891,54 @@ export async function resolvePreferredModels(
 }
 
 export async function createDefaultLlmClient(): Promise<LlmClient> {
-  const { CopilotClient } = await import("@github/copilot-sdk");
-  return new CopilotClient() as unknown as LlmClient;
+  const { CopilotClient, RuntimeConnection } = await import("@microsoft/copilot-sdk");
+  const client = new CopilotClient({
+    mode: "coding-agent",
+    runtime: RuntimeConnection.forSpawnedStdio(),
+  });
+  return {
+    async createSession(config: LlmSessionConfig): Promise<LlmSession> {
+      const definitions = config.tools?.map((tool) => {
+        if (
+          typeof tool !== "object" ||
+          tool === null ||
+          !("name" in tool) ||
+          typeof tool.name !== "string"
+        ) {
+          throw new Error("Copilot SDK tools must have a name.");
+        }
+        return tool as Tool;
+      });
+      const session = await client.createSession({
+        model: config.model,
+        systemMessage: config.systemMessage,
+        ...(config.streaming !== undefined ? { events: { streaming: config.streaming } } : {}),
+        tools: {
+          ...(definitions ? { definitions } : {}),
+          availableTools: definitions?.length ? ["custom:*"] : [],
+        },
+      });
+      return {
+        on: (handler) => session.on((event) => handler({ ...event, data: { ...event.data } })),
+        sendAndWait: (input, timeout) => session.sendAndWait(input, timeout),
+      };
+    },
+    start: () => client.start(),
+    listModels: () => client.listModels(),
+    stop: () => client.stop(),
+  };
+}
+
+export function getLlmToolCall(
+  event: LlmSessionEvent
+): { name: string; args: unknown } | undefined {
+  if (event.type !== "tool.execution_start" && event.type !== "tool.call") return undefined;
+  const name = event.type === "tool.execution_start" ? event.data.toolName : event.data.name;
+  if (typeof name !== "string") return undefined;
+  return {
+    name: name.startsWith("custom:") ? name.slice("custom:".length) : name,
+    args: event.data.arguments,
+  };
 }
 
 export function createFixtureLlmClient(response: string): LlmClient {
@@ -1201,10 +1249,9 @@ export async function analyzeRepo(
       }
 
       // Log tool calls (handled by our tool handlers too)
-      if (eventAny.type === "tool.call" && options.verbose) {
-        const data = eventAny.data as Record<string, unknown> | undefined;
-        const toolName = data?.name || "unknown";
-        console.log(chalk.yellow(`\n[SDK Tool Call] ${toolName}`));
+      const toolCall = getLlmToolCall(event);
+      if (toolCall && options.verbose) {
+        console.log(chalk.yellow(`\n[SDK Tool Call] ${toolCall.name}`));
       }
 
       // Final message (fallback if no deltas)

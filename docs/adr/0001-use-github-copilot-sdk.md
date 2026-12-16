@@ -1,4 +1,4 @@
-# ADR 0001: Use GitHub Copilot SDK for repository analysis
+# ADR 0001: Use Microsoft Copilot SDK for repository analysis
 
 ## Status
 
@@ -10,7 +10,7 @@ Repo Bootcamp needs agentic repository exploration with tool-calling, multi-turn
 
 ## Decision
 
-Use the GitHub Copilot SDK as the core AI orchestration layer for analysis and interactive Q&A flows.
+Use the Microsoft Copilot SDK (`@microsoft/copilot-sdk`, formerly GitHub Copilot SDK) as the core AI orchestration layer for analysis and interactive Q&A flows.
 
 ## Consequences
 

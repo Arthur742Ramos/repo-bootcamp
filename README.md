@@ -14,7 +14,7 @@
 
 ### 🏆 One of the Winners of the GitHub Copilot SDK Contest
 
-[![Built with Copilot SDK](https://img.shields.io/badge/Built%20with-GitHub%20Copilot%20SDK-8957e5?logo=github&logoColor=white)](https://github.com/github/copilot-sdk)
+[![Built with Copilot SDK](https://img.shields.io/badge/Built%20with-Microsoft%20Copilot%20SDK-8957e5?logo=github&logoColor=white)](https://github.com/microsoft/copilot-sdk)
 [![CI](https://github.com/Arthur742Ramos/repo-bootcamp/actions/workflows/ci.yml/badge.svg)](https://github.com/Arthur742Ramos/repo-bootcamp/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/repo-bootcamp)](https://www.npmjs.com/package/repo-bootcamp)
 [![npm downloads](https://img.shields.io/npm/dm/repo-bootcamp)](https://www.npmjs.com/package/repo-bootcamp)
@@ -32,7 +32,7 @@
 
 ## What It Does
 
-**Repo Bootcamp** uses the [GitHub Copilot SDK](https://github.com/github/copilot-sdk) and deterministic static analyzers to turn a repository into an interconnected, evidence-verified Day 1 onboarding kit — or run completely offline with `--no-ai`.
+**Repo Bootcamp** uses the [Microsoft Copilot SDK](https://github.com/microsoft/copilot-sdk) and deterministic static analyzers to turn a repository into an interconnected, evidence-verified Day 1 onboarding kit — or run completely offline with `--no-ai`.
 
 ```bash
 # Full AI-powered onboarding kit
@@ -70,7 +70,7 @@ Repo Bootcamp requires **Node.js 22.18+** on the 22.x line, or **Node.js 24+** (
 
 ```bash
 # Run via npx
-npx repo-bootcamp@2.0.0 https://github.com/sindresorhus/ky
+npx repo-bootcamp@2.1.0 https://github.com/sindresorhus/ky
 ```
 
 Or build from source:
@@ -131,6 +131,8 @@ Drop the composite action ([action.yml](./action.yml)) into any workflow to gate
     pr-summary: true
 ```
 
+`@v2` tracks the latest stable 2.x release; use `@v2.1.0` to pin a version.
+
 ## MCP Server
 
 Register `bootcamp mcp` as a local stdio MCP server so coding agents can invoke `repo_scan`, `repo_deps`, `repo_tasks`, `repo_impact`, `repo_coupling`, `repo_cycles`, `repo_owners`, and `repo_facts`:
@@ -171,7 +173,7 @@ npm run format:check
 ## Requirements & Model Selection
 
 - **Runtime:** Node.js 22.18+ (22.x) or Node.js 24+ (recommended)
-- **AI mode:** GitHub Copilot SDK access (queries your account for available Claude models — Opus, Sonnet, Haiku — and falls back to `claude-sonnet-4.6` / `claude-sonnet-4.5`; override with `--model`)
+- **AI mode:** Microsoft Copilot SDK access (queries your account for available Claude models — Opus, Sonnet, Haiku — and falls back to `claude-sonnet-4.6` / `claude-sonnet-4.5`; override with `--model`)
 - **Offline mode:** `--no-ai` and all standalone analyzers work with no Copilot token
 - **Optional:** `gh` CLI for `--create-issues` and `publish --create-pr`
 

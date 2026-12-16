@@ -375,14 +375,27 @@ describe("publish command", () => {
 
   it.skipIf(process.platform === "win32")(
     "refuses non-UTF-8 output names before apply",
-    async () => {
+    async ({ skip }) => {
       const { repo, kit } = await createGitRepo();
       const rawName = Buffer.concat([
         Buffer.from(join(kit, "draft-")),
         Buffer.from([255]),
         Buffer.from(".md"),
       ]);
-      await writeFile(rawName, "Generated under raw filename\n", "utf8");
+      try {
+        await writeFile(rawName, "Generated under raw filename\n", "utf8");
+      } catch (error: unknown) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === "EILSEQ"
+        ) {
+          skip("This filesystem cannot create filenames with invalid UTF-8.");
+          return;
+        }
+        throw error;
+      }
       const before = gitState(repo);
 
       await expect(

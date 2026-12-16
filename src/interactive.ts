@@ -20,6 +20,7 @@ import {
   createFixtureLlmClient,
   createSessionWithFallback,
   formatCustomPromptSection,
+  getLlmToolCall,
   readCustomPrompt,
   readTestLlmFixtureResponse,
 } from "./agent.js";
@@ -312,14 +313,15 @@ export class InteractiveSession {
     }
 
     // Extract citations from tool calls
-    const eventAny = event as Record<string, unknown>;
-    if (eventAny.type === "tool.call") {
-      const data = eventAny.data as Record<string, unknown> | undefined;
-      const toolName = data?.name as string | undefined;
-      const args = data?.arguments as Record<string, unknown> | undefined;
-      if (toolName === "read_file" && args?.path) {
-        this.activeCitations.push(args.path as string);
-      }
+    const toolCall = getLlmToolCall(event);
+    if (
+      toolCall?.name === "read_file" &&
+      typeof toolCall.args === "object" &&
+      toolCall.args !== null &&
+      "path" in toolCall.args &&
+      typeof toolCall.args.path === "string"
+    ) {
+      this.activeCitations.push(toolCall.args.path);
     }
   }
 
