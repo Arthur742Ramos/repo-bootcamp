@@ -169,9 +169,9 @@
     "cosmiconfig": "^10.0.1",
     "cosmiconfig-typescript-loader": "^6.3.0",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5",
-    "helmet": "^8.3.0",
-    "js-yaml": "5.5.1",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "js-yaml": "5.6.0",
     "ora": "^10.0.0",
     "picomatch": "4.0.7",
     "zod": "^4.6.7"
@@ -198,7 +198,7 @@
   "overrides": {
     "brace-expansion": "5.1.4",
     "ip-address": "10.7.5",
-    "js-yaml": "5.5.1",
+    "js-yaml": "5.6.0",
     "nanoid": "3.3.18",
     "postcss": "8.5.26"
   },
