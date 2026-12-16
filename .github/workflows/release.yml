@@ -101,12 +101,7 @@ jobs:
       - name: Publish to npm
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          if [[ "$RELEASE_TAG" == *-* ]]; then
-            npm publish --provenance --access public --tag next
-          else
-            npm publish --provenance --access public --tag latest
-          fi
+        run: node scripts/npm-publish.mjs
 
   github-release:
     name: Publish GitHub release archive
@@ -154,6 +149,7 @@ jobs:
     concurrency:
       group: repo-bootcamp-major-action-tag
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:
