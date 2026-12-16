@@ -41,6 +41,7 @@ afterEach(async () => {
 describe("dependency classification across duplicate references", () => {
   it("keeps runtime usage when a test project references the package first", async () => {
     const dir = await repoWith({
+      "Solution.sln": "",
       "Alpha.Tests/Alpha.Tests.csproj": project(ref("Serilog", "4.0.0"), ref("xunit", "2.9.2")),
       "Zeta/Zeta.csproj": project(ref("Serilog", "4.1.0")),
     });
@@ -111,6 +112,7 @@ describe("effective selection for .NET and Java metadata", () => {
 
   it("excludes .NET projects matched by --exclude globs", async () => {
     const dir = await repoWith({
+      "Solution.sln": "",
       "src/App/App.csproj": project(ref("Serilog", "4.1.0")),
       "samples/Demo/Demo.csproj": project(ref("Newtonsoft.Json", "13.0.3")),
     });
@@ -141,6 +143,7 @@ describe("bounded .NET project discovery", () => {
     for (let index = 0; index < 600; index++) {
       files[`assets/file-${String(index).padStart(3, "0")}.txt`] = "";
     }
+    files["Solution.sln"] = "";
     files["src/deep/nested/App/App.csproj"] = project(ref("Serilog", "4.1.0"));
     const dir = await repoWith(files);
     const deps = await extractDependencies(dir);
@@ -205,6 +208,7 @@ describe("per-project central package management", () => {
 describe("nested packages.config discovery", () => {
   it("reads packages.config beside each project with its own source and scope", async () => {
     const dir = await repoWith({
+      "Solution.sln": "",
       "src/App/packages.config": `<packages><package id="Newtonsoft.Json" version="13.0.3" /></packages>`,
       "tests/App.Tests/packages.config": `<packages><package id="NUnit" version="3.14.0" /></packages>`,
     });
@@ -226,5 +230,25 @@ describe("nested packages.config discovery", () => {
         sourceFile: "tests/App.Tests/packages.config",
       },
     ]);
+  });
+});
+
+describe("standalone .NET discovery gating", () => {
+  it("does not crawl subdirectories when no .NET marker is present", async () => {
+    const dir = await repoWith({
+      "requirements.txt": "requests==2.32.3\n",
+      "vendor/Lib/Lib.csproj": project(ref("Serilog", "4.1.0")),
+    });
+    const deps = await extractDependencies(dir);
+    expect(deps?.runtime.map((dep) => dep.name)).toEqual(["requests"]);
+  });
+
+  it("crawls a selected package when an ancestor up to the repository root has a marker", async () => {
+    const dir = await repoWith({
+      "Solution.sln": "",
+      "src/App/App.csproj": project(ref("Serilog", "4.1.0")),
+    });
+    const deps = await extractDependencies(join(dir, "src"), { repositoryRoot: dir });
+    expect(deps?.runtime.map((dep) => dep.name)).toEqual(["Serilog"]);
   });
 });

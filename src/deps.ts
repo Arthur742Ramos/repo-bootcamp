@@ -3,7 +3,7 @@
  * Extracts and visualizes dependencies from various package managers
  */
 
-import { realpath, stat } from "fs/promises";
+import { readdir, realpath, stat } from "fs/promises";
 import { dirname, isAbsolute, join, posix, relative, sep } from "path";
 import { readContainedFile } from "./fs-safe.js";
 import { createFileExclusionMatcher, walkRepositoryFiles } from "./scan-walk.js";
@@ -527,6 +527,47 @@ function buildCategories(deps: Dependency[]): DependencyCategory[] {
   );
 }
 
+/** Root-level names that mark a .NET solution or project tree. */
+const DOTNET_MARKER_PATTERN =
+  /^(?:.+\.(?:sln|slnx|slnf|csproj|fsproj|vbproj)|directory\.(?:packages|build)\.props|directory\.build\.targets|global\.json|nuget\.config|packages\.config)$/i;
+
+/**
+ * True when the selected root, or a directory between it and the repository
+ * root, contains a .NET marker. Only directory listings of those directories
+ * are read (Dirent types, no per-entry stat), so nothing below them is touched.
+ */
+async function hasDotnetSignal(selectedRoot: string, repositoryRoot: string): Promise<boolean> {
+  let current = selectedRoot;
+  while (true) {
+    try {
+      const entries = await readdir(current, { withFileTypes: true });
+      if (entries.some((entry) => entry.isFile() && DOTNET_MARKER_PATTERN.test(entry.name))) {
+        return true;
+      }
+    } catch {
+      // Unreadable directories contribute no signal.
+    }
+    if (current === repositoryRoot) return false;
+    const parent = dirname(current);
+    const fromRoot = relative(repositoryRoot, parent);
+    if (parent === current || isAbsolute(fromRoot) || fromRoot.startsWith("..")) return false;
+    current = parent;
+  }
+}
+
+/** Regular files directly in `root`, from Dirent types only, honoring exclusions. */
+async function listRootFiles(root: string, exclude?: readonly string[]): Promise<FileInfo[]> {
+  const excluded = exclude?.length ? createFileExclusionMatcher(root, exclude) : null;
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && !excluded?.(entry.name))
+      .map((entry) => ({ path: entry.name, size: 0, isDirectory: false }));
+  } catch {
+    return [];
+  }
+}
+
 /** Entries visited by the fallback .NET discovery walk (files and directories). */
 const MAX_DOTNET_DISCOVERY_ENTRIES = 20_000;
 /** Project files (and separately packages.config files) read per extraction. */
@@ -669,6 +710,12 @@ async function extractDotnetDependencies(
   // The inventory is the effective selection: a scoped scan's file list, or a
   // bounded walk honoring the same skip directories and extra exclusions.
   let inventory = selection.files;
+  if (!inventory && !(await hasDotnetSignal(selectedRoot, actualRepositoryRoot))) {
+    // Without any .NET marker nearby, do not crawl the tree: standalone `deps`
+    // must not enumerate (or stat) unrelated directories such as local
+    // requirement origins. Root-level Dirents are enough here.
+    inventory = await listRootFiles(selectedRoot, selection.exclude);
+  }
   if (!inventory) {
     const walked = await walkRepositoryFiles(selectedRoot, MAX_DOTNET_DISCOVERY_ENTRIES + 1, [
       ...Array.from(SKIP_DIRS).flatMap((dir) => [`**/${dir}`, `**/${dir}/**`]),
