@@ -1,0 +1,187 @@
+name: "Repo Bootcamp Onboarding Quality"
+description: "Score repository onboarding readiness (health, metrics, security, risk), emit optional SARIF, and summarize PR onboarding impact without requiring an LLM token."
+branding:
+  icon: "compass"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Path to the checked-out repository to scan"
+    required: false
+    default: "."
+  subdir:
+    description: "Optional repository-relative package directory to scope the scan"
+    required: false
+    default: ""
+  min-score:
+    description: "Minimum passing headline score (0-100) when check is enabled"
+    required: false
+    default: "70"
+  max-files:
+    description: "Maximum files to scan"
+    required: false
+    default: "500"
+  check:
+    description: "Fail the step when any headline score falls below min-score or the scan is partial"
+    required: false
+    default: "true"
+  sarif-file:
+    description: "Optional file path where a SARIF 2.1.0 security report will be written"
+    required: false
+    default: ""
+  pr-summary:
+    description: "Write a base-vs-head pull request onboarding impact summary to GITHUB_STEP_SUMMARY"
+    required: false
+    default: "true"
+  node-version:
+    description: "Node.js version to run Repo Bootcamp (requires ^22.18.0 or >=24.0.0)"
+    required: false
+    default: "24"
+
+outputs:
+  health-score:
+    description: "Onboarding health score (0-100)"
+    value: ${{ steps.scan.outputs.health-score }}
+  metrics-score:
+    description: "Approachability metrics score (0-100)"
+    value: ${{ steps.scan.outputs.metrics-score }}
+  security-score:
+    description: "Security pattern score (0-100)"
+    value: ${{ steps.scan.outputs.security-score }}
+  onboarding-risk:
+    description: "Onboarding risk score (0-100, lower is better)"
+    value: ${{ steps.scan.outputs.onboarding-risk }}
+  lowest-score:
+    description: "Lowest of health, metrics, and security scores"
+    value: ${{ steps.scan.outputs.lowest-score }}
+  report-path:
+    description: "Path to the emitted JSON scan report"
+    value: ${{ steps.scan.outputs.report-path }}
+  sarif-path:
+    description: "Path to the emitted SARIF 2.1.0 file (empty when sarif-file is unset)"
+    value: ${{ steps.sarif.outputs.sarif-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Build Repo Bootcamp CLI
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$ACTION_PATH/dist/cli.js" ]; then
+          npm --prefix "$ACTION_PATH" ci --quiet
+          npm --prefix "$ACTION_PATH" run build --silent
+        fi
+
+    - name: Run onboarding scan
+      id: scan
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TARGET_PATH: ${{ inputs.path }}
+        SUBDIR: ${{ inputs.subdir }}
+        MIN_SCORE: ${{ inputs.min-score }}
+        MAX_FILES: ${{ inputs.max-files }}
+        CHECK_GATE: ${{ inputs.check }}
+      run: |
+        set -euo pipefail
+        RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
+        REPORT_FILE="$(mktemp "$RUNNER_TEMP/bootcamp-scan.XXXXXX")"
+        ARGS=(scan "$RESOLVED_TARGET" --json --max-files "$MAX_FILES")
+        if [ -n "$SUBDIR" ]; then
+          ARGS+=(--subdir "$SUBDIR")
+        fi
+        if [ "$CHECK_GATE" = "true" ]; then
+          ARGS+=(--check --min-score "$MIN_SCORE")
+        fi
+
+        EXIT_CODE=0
+        node "$ACTION_PATH/dist/cli.js" "${ARGS[@]}" > "$REPORT_FILE" || EXIT_CODE=$?
+
+        if [ -s "$REPORT_FILE" ]; then
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const out = process.env.GITHUB_OUTPUT;
+            const lines = [
+              `health-score=${data.scores?.health?.score ?? ""}`,
+              `metrics-score=${data.scores?.metrics?.score ?? ""}`,
+              `security-score=${data.scores?.security?.score ?? ""}`,
+              `onboarding-risk=${data.scores?.onboardingRisk?.score ?? ""}`,
+              `lowest-score=${data.scores?.lowest ?? ""}`,
+              `report-path=${process.argv[1]}`,
+            ];
+            fs.appendFileSync(out, lines.join("\n") + "\n");
+          ' "$REPORT_FILE"
+        fi
+
+        exit "$EXIT_CODE"
+
+    - name: Export SARIF security report
+      id: sarif
+      if: always() && !cancelled() && inputs.sarif-file != ''
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TARGET_PATH: ${{ inputs.path }}
+        SUBDIR: ${{ inputs.subdir }}
+        MAX_FILES: ${{ inputs.max-files }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+      run: |
+        set -euo pipefail
+        RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
+        mkdir -p "$(dirname "$SARIF_FILE")"
+        TMP_SARIF="$(mktemp "$RUNNER_TEMP/bootcamp-security.XXXXXX")"
+        ARGS=(security "$RESOLVED_TARGET" --format sarif --max-files "$MAX_FILES")
+        if [ -n "$SUBDIR" ]; then
+          ARGS+=(--subdir "$SUBDIR")
+        fi
+        SARIF_STATUS=0
+        node "$ACTION_PATH/dist/cli.js" "${ARGS[@]}" > "$TMP_SARIF" || SARIF_STATUS=$?
+        mv "$TMP_SARIF" "$SARIF_FILE"
+        echo "sarif-path=$SARIF_FILE" >> "$GITHUB_OUTPUT"
+        exit "$SARIF_STATUS"
+
+    - name: Summarize pull request onboarding impact
+      if: always() && !cancelled() && github.event_name == 'pull_request' && inputs.pr-summary == 'true'
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        TARGET_PATH: ${{ inputs.path }}
+        SUBDIR: ${{ inputs.subdir }}
+        MAX_FILES: ${{ inputs.max-files }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_REPORT: ${{ steps.scan.outputs.report-path }}
+      run: |
+        set -euo pipefail
+        RESOLVED_TARGET="$(node -e 'const path = require("node:path"), os = require("node:os"), p = (process.argv[1] || ".").trim() || "."; console.log(p === "~" ? os.homedir() : /^~[\\/]/.test(p) ? path.resolve(os.homedir(), p.slice(2)) : path.resolve(p))' "$TARGET_PATH")"
+        if [ -z "$BASE_SHA" ] || ! git -C "$RESOLVED_TARGET" rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+          echo "Skipping PR onboarding summary because base commit $BASE_SHA is not available (use fetch-depth: 0)."
+          exit 0
+        fi
+        BASE_DIR="$RUNNER_TEMP/bootcamp-pr-base"
+        git -C "$RESOLVED_TARGET" worktree add --detach "$BASE_DIR" "$BASE_SHA"
+        trap 'git -C "$RESOLVED_TARGET" worktree remove --force "$BASE_DIR"' EXIT
+        BASE_REPORT="$(mktemp "$RUNNER_TEMP/bootcamp-base.XXXXXX")"
+        if [ -z "$HEAD_REPORT" ] || [ ! -s "$HEAD_REPORT" ]; then
+          echo "Skipping PR onboarding summary because the initial head scan report is unavailable."
+          exit 0
+        fi
+        BASE_ARGS=(scan "$BASE_DIR" --json --max-files "$MAX_FILES")
+        if [ -n "$SUBDIR" ]; then
+          BASE_ARGS+=(--subdir "$SUBDIR")
+        fi
+        BASE_SCAN_STATUS=0
+        node "$ACTION_PATH/dist/cli.js" "${BASE_ARGS[@]}" > "$BASE_REPORT" || BASE_SCAN_STATUS=$?
+        if [ "$BASE_SCAN_STATUS" -ne 0 ] || [ ! -s "$BASE_REPORT" ]; then
+          echo "Skipping PR onboarding summary because the base scan did not produce a complete report."
+          exit 0
+        fi
+        node "$ACTION_PATH/scripts/onboarding-impact.mjs" "$BASE_REPORT" "$HEAD_REPORT" >> "$GITHUB_STEP_SUMMARY"

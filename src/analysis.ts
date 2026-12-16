@@ -41,7 +41,8 @@ export async function runParallelAnalysis(
   repoPath: string,
   scanResult: ScanResult,
   progress?: ProgressTracker,
-  cacheOptions?: ParallelAnalysisCacheOptions
+  cacheOptions?: ParallelAnalysisCacheOptions,
+  repositoryRoot: string = repoPath
 ): Promise<ParallelAnalysisResult> {
   progress?.update("Running analyzers in parallel…");
   const useCache = Boolean(
@@ -86,7 +87,10 @@ export async function runParallelAnalysis(
 
   // --- independent branches, kicked off immediately ---
   const depsPromise = runCachedPhase<DependencyAnalysis | null>("deps", "deps", async () => {
-    return await extractDependencies(repoPath);
+    return await extractDependencies(repoPath, {
+      repositoryRoot,
+      files: scanResult.files,
+    });
   }).then((deps) => {
     if (deps) {
       const depNames = frameworkDependencyNames(

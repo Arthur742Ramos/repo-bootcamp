@@ -55,6 +55,12 @@ vi.mock("../src/radar.js", async (importOriginal) => {
   return { ...actual, generateTechRadar: (...a: any[]) => generateTechRadarMock(...a) };
 });
 
+const readScanBaselineMock = vi.fn();
+vi.mock("../src/scan-baseline.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/scan-baseline.js")>();
+  return { ...actual, readScanBaseline: (...a: any[]) => readScanBaselineMock(...a) };
+});
+
 vi.mock("fs/promises", () => ({
   readFile: vi.fn().mockRejectedValue(new Error("no package.json")),
 }));
@@ -242,6 +248,94 @@ describe("runScanCommand", () => {
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Scores are provisional"));
   });
 
+  it.each([false, true])(
+    "treats an incomplete file walk as partial and only fails with --check=%s",
+    async (check) => {
+      scanMock.mockResolvedValueOnce({
+        files: [{}],
+        stack: { languages: [] },
+        scanTruncated: false,
+        scanWalkIncomplete: true,
+      });
+      const run = runScanCommand("https://github.com/test/repo", {
+        json: true,
+        check,
+        minScore: 0,
+      });
+      if (check) {
+        await expect(run).rejects.toThrow("process.exit");
+        expect(mockExit).toHaveBeenCalledWith(1);
+      } else {
+        await run;
+        expect(mockExit).not.toHaveBeenCalled();
+      }
+      const parsed = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+      expect(parsed).toMatchObject({ scanTruncated: false, scanWalkIncomplete: true });
+    }
+  );
+
+  it("warns in the human report when the file walk was incomplete", async () => {
+    scanMock.mockResolvedValueOnce({
+      files: [{}],
+      stack: { languages: [] },
+      scanWalkIncomplete: true,
+    });
+    await runScanCommand("https://github.com/test/repo", {});
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("could not be read"));
+    expect(mockExit).not.toHaveBeenCalled();
+  });
+
+  it.each([{ scanTruncated: true }, { scanWalkIncomplete: true }])(
+    "refuses a baseline comparison for a partial scan: %j",
+    async (partial) => {
+      readScanBaselineMock.mockImplementationOnce(async (_path: string, metadata: unknown) => ({
+        metadata,
+        repo: "test/repo",
+        filesScanned: 0,
+        scores: {
+          health: { score: 88 },
+          metrics: { score: 82 },
+          security: { score: 100 },
+          onboardingRisk: { score: 20 },
+        },
+        health: { checks: [] },
+      }));
+      scanMock.mockResolvedValueOnce({ files: [{}], stack: { languages: [] }, ...partial });
+      await expect(
+        runScanCommand("https://github.com/test/repo", { baseline: "/tmp/base.json" })
+      ).rejects.toThrow("process.exit");
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Baseline comparison was not performed")
+      );
+      const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+      expect(printed).not.toContain("Baseline: ");
+    }
+  );
+
+  it("records a normalized, order-insensitive scope for baseline validation", async () => {
+    readScanBaselineMock.mockRejectedValueOnce(new Error("stop"));
+    await expect(
+      runScanCommand("https://github.com/test/repo", {
+        baseline: "/tmp/base.json",
+        subdir: "./packages//a/./",
+        exclude: ["z/**", "a/**", "z/**"],
+      })
+    ).rejects.toThrow("process.exit");
+    expect(readScanBaselineMock).toHaveBeenCalledWith(
+      "/tmp/base.json",
+      expect.objectContaining({ scope: { subdir: "packages/a", exclude: ["a/**", "z/**"] } })
+    );
+    readScanBaselineMock.mockRejectedValueOnce(new Error("stop"));
+    await expect(
+      runScanCommand("https://github.com/test/repo", { baseline: "/tmp/base.json", subdir: "." })
+    ).rejects.toThrow("process.exit");
+    expect(readScanBaselineMock).toHaveBeenLastCalledWith(
+      "/tmp/base.json",
+      expect.objectContaining({ scope: { exclude: [] } })
+    );
+  });
+
   it("keeps the temporary clone with --keep-temp for remote repos", async () => {
     await runScanCommand("https://github.com/test/repo", { keepTemp: true });
     expect(mockCleanup).not.toHaveBeenCalled();
@@ -262,5 +356,42 @@ describe("runScanCommand", () => {
       "process.exit"
     );
     expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("forwards --exclude and rejects escaping --subdir", async () => {
+    await runScanCommand("https://github.com/test/repo", {
+      json: true,
+      exclude: ["dist/**", "fixtures/**"],
+    });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, {
+      probeTruncation: true,
+      exclude: ["dist/**", "fixtures/**"],
+    });
+
+    await expect(
+      runScanCommand("https://github.com/test/repo", { subdir: "../outside" })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("emits exhaustive SARIF and exits non-zero on truncated scans even without --check", async () => {
+    await runScanCommand("https://github.com/test/repo", { format: "sarif" });
+    expect(analyzeSecurityPatternsMock).toHaveBeenCalledWith("/tmp/cloned-repo", [], undefined, {
+      maxSourceFiles: Infinity,
+    });
+    const completeSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(completeSarif.version).toBe("2.1.0");
+    expect(completeSarif.runs[0].invocations).toEqual([{ executionSuccessful: true }]);
+    expect(mockExit).not.toHaveBeenCalled();
+
+    logSpy.mockClear();
+    scanMock.mockResolvedValueOnce({ files: [{}], stack: { languages: [] }, scanTruncated: true });
+    await expect(
+      runScanCommand("https://github.com/test/repo", { format: "sarif", maxFiles: 1 })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    const truncatedSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(truncatedSarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(truncatedSarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
   });
 });

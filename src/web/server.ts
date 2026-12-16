@@ -10,7 +10,14 @@ import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
 import { getIndexHtml } from "./templates.js";
-import { registerRoutes, startJobPruner, stopJobPruner } from "./routes.js";
+import {
+  cancelAllJobs,
+  cleanupAllAskCheckouts,
+  registerRoutes,
+  startJobPruner,
+  stopJobPruner,
+  type RegisterRoutesOptions,
+} from "./routes.js";
 
 const DEFAULT_PORT = 3000;
 // Bind to loopback by default so the demo is not reachable from the LAN/VPN.
@@ -18,6 +25,32 @@ const DEFAULT_PORT = 3000;
 // so the localhost-only intent must be enforced at the bind address. A
 // `--host` override can be wired through this parameter for opt-in exposure.
 const DEFAULT_HOST = "127.0.0.1";
+// Analysis only observes cancellation between phases, so a model call may keep
+// running after shutdown starts. Wait this long for jobs to stop and clean up
+// their checkouts before closing the remaining connections.
+const DEFAULT_SHUTDOWN_JOB_GRACE_MS = 3_000;
+// Hard deadline so a stuck cleanup never forces a supervisor to SIGKILL us.
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
+
+/** Bounds for the SIGINT/SIGTERM shutdown sequence. */
+export interface ShutdownOptions {
+  /** How long to wait for running analyses to observe cancellation. */
+  jobGraceMs?: number;
+  /** Deadline after which the process exits even if cleanup is still pending. */
+  timeoutMs?: number;
+}
+
+function waitAtMost(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref();
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    promise.then(done, done);
+  });
+}
 
 function getNonceDirective(res: ServerResponse): string {
   if (!("locals" in res)) {
@@ -38,7 +71,7 @@ function getNonceDirective(res: ServerResponse): string {
 /**
  * Create Express app
  */
-export function createApp(): express.Application {
+export function createApp(options: RegisterRoutesOptions = {}): express.Application {
   const app = express();
   app.use((_req, res, next) => {
     res.locals.cspNonce = randomBytes(32).toString("base64");
@@ -96,7 +129,7 @@ export function createApp(): express.Application {
     res.sendStatus(204);
   });
 
-  registerRoutes(app);
+  registerRoutes(app, options);
 
   return app;
 }
@@ -106,9 +139,13 @@ export function createApp(): express.Application {
  */
 export function startServer(
   port: number = DEFAULT_PORT,
-  host: string = DEFAULT_HOST
+  host: string = DEFAULT_HOST,
+  options: RegisterRoutesOptions = {},
+  shutdownOptions: ShutdownOptions = {}
 ): ReturnType<express.Application["listen"]> {
-  const app = createApp();
+  const jobGraceMs = shutdownOptions.jobGraceMs ?? DEFAULT_SHUTDOWN_JOB_GRACE_MS;
+  const timeoutMs = shutdownOptions.timeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  const app = createApp(options);
 
   const server = app.listen(port, host, () => {
     startJobPruner();
@@ -117,8 +154,58 @@ export function startServer(
     console.log(chalk.gray("\nOpen your browser to analyze a repository.\n"));
     console.log(chalk.gray("Press Ctrl+C to stop the server.\n"));
   });
+  let cleanupPromise: Promise<void> | undefined;
+  const cleanup = (): Promise<void> => {
+    cleanupPromise ??= cleanupAllAskCheckouts();
+    return cleanupPromise;
+  };
+  let shuttingDown = false;
+  const shutdown = (): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    removeShutdownHandlers();
+
+    const forceExit = setTimeout(() => {
+      console.error("[web] Shutdown timed out; exiting before cleanup finished.");
+      process.exit(1);
+    }, timeoutMs);
+    forceExit.unref();
+
+    // Stop accepting connections; `close` resolves once every socket is gone.
+    const closed = server.listening
+      ? new Promise<void>((resolve) => server.close(() => resolve()))
+      : Promise.resolve();
+    server.closeIdleConnections();
+
+    void (async () => {
+      // Cancel running analyses so they emit their terminal event (ending SSE
+      // streams) and remove their temporary checkouts, but never wait for a
+      // whole model run.
+      await waitAtMost(cancelAllJobs(), jobGraceMs);
+      // Destroy whatever is still open (SSE streams, in-flight requests) so
+      // server.close() can complete.
+      server.closeAllConnections();
+      await closed;
+      await cleanup();
+    })()
+      .catch((error: unknown) => {
+        console.error("[web] Shutdown cleanup failed:", error);
+      })
+      .finally(() => {
+        clearTimeout(forceExit);
+        process.exit(0);
+      });
+  };
+  const removeShutdownHandlers = (): void => {
+    process.removeListener("SIGINT", shutdown);
+    process.removeListener("SIGTERM", shutdown);
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
   server.on("close", () => {
     stopJobPruner();
+    removeShutdownHandlers();
+    void cleanup();
   });
 
   return server;

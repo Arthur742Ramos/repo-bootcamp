@@ -1,11 +1,70 @@
 import chalk from "chalk";
+import { realpath } from "fs/promises";
+import { relative, sep } from "path";
 
 import { resolveRepo, type RepoSource } from "../repo-resolver.js";
+import { normalizeScanScope } from "../services/config-resolution.js";
+import { resolveScanRoot } from "../services/scan-scope.js";
+import { loadDataConfig } from "../plugins.js";
+import type { RepoProvider } from "../types.js";
+
+/** Scan-scoping options shared across standalone report commands. */
+export interface ScopedScanOptions {
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+}
+
+/** Normalized scan scope resolved for a command invocation. */
+export interface ResolvedCommandScanScope {
+  scanRoot: string;
+  subdir?: string;
+  exclude?: string[];
+  scanOpts?: { subdir?: string; exclude?: string[] };
+}
+
+/**
+ * Normalize `--subdir`/`--exclude` and validate any requested `--subdir`
+ * against `repoRoot`. When neither option is set, returns `repoRoot` unchanged
+ * without touching the filesystem so callers with no scope incur no overhead.
+ */
+export async function resolveCommandScanScope(
+  repoRoot: string,
+  opts: ScopedScanOptions
+): Promise<ResolvedCommandScanScope> {
+  const scope: ScopedScanOptions = {
+    subdir: opts.subdir,
+    exclude: opts.exclude ? [...opts.exclude] : undefined,
+  };
+  normalizeScanScope(scope);
+  const scanRoot = scope.subdir ? await resolveScanRoot(repoRoot, scope.subdir) : repoRoot;
+  // `resolveScanRoot` returns a canonical (symlink-free) path, so compare it
+  // against the canonical repository root too; otherwise a symlinked checkout
+  // yields a prefix like `../physical-repo/packages/app`.
+  const canonicalSubdir = scope.subdir
+    ? relative(await realpath(repoRoot), scanRoot)
+        .split(sep)
+        .join("/")
+    : undefined;
+  const scanOpts =
+    scope.subdir || scope.exclude
+      ? {
+          ...(scope.subdir ? { subdir: scope.subdir } : {}),
+          ...(scope.exclude ? { exclude: scope.exclude } : {}),
+        }
+      : undefined;
+  return { scanRoot, subdir: canonicalSubdir, exclude: scope.exclude, scanOpts };
+}
 
 /** The subset of command options the shared repo lifecycle needs. */
 export interface ResolvedRepoOptions {
   /** Branch to resolve/clone; a falsy value uses the default branch. */
   branch?: string;
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /**
    * Whether the command is emitting machine-readable JSON. When set, the
    * keep-temp note is routed to stderr so stdout stays valid JSON for consumers.
@@ -46,7 +105,21 @@ export async function withResolvedRepo(
 ): Promise<void> {
   let repoSource: RepoSource;
   try {
-    repoSource = await resolveRepo(repoUrl, process.cwd(), opts.branch || undefined);
+    // Report commands are deterministic and often run on untrusted checkouts
+    // (CI on pull requests), so only data configuration is read here: a
+    // repository's bootcamp.config.js/.ts is never imported by these paths.
+    const { config } = await loadDataConfig();
+    const customHosts = { ...config?.hosts, ...opts.customHosts };
+    const resolveOpts =
+      opts.auth || Object.keys(customHosts).length > 0
+        ? {
+            ...(opts.auth ? { allowAuth: true } : {}),
+            ...(Object.keys(customHosts).length > 0 ? { customHosts } : {}),
+          }
+        : undefined;
+    repoSource = resolveOpts
+      ? await resolveRepo(repoUrl, process.cwd(), opts.branch || undefined, resolveOpts)
+      : await resolveRepo(repoUrl, process.cwd(), opts.branch || undefined);
   } catch (error: unknown) {
     console.error(
       chalk.red(

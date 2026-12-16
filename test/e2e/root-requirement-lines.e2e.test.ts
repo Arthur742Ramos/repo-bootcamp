@@ -120,7 +120,7 @@ describe("actual bounded root requirements logical-line exports", () => {
         generationOptions = entry.generationOptions
       ) => projectedCacheFilename({ ...entry, generationOptions }, phase, projection);
       const v8 = filename("deps", "|projection=mixed-ecosystems-v8-go-literals");
-      const current = filename("deps", "|projection=mixed-ecosystems-v12-contained-metadata");
+      const current = filename("deps", "|projection=mixed-ecosystems-v13-dotnet-java");
       expect(deps!.file).toBe(current);
       const second = await ownedProcess(owned);
       expect(second.home).not.toBe(first.owner.home);

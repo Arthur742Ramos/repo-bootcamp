@@ -150,6 +150,44 @@ describe("runDepsCommand", () => {
     expect(mockCleanup).toHaveBeenCalled();
   });
 
+  it("forwards normalized --exclude globs to dependency discovery", async () => {
+    await runDepsCommand("https://github.com/test/repo", { exclude: [" samples/** ", "  "] });
+    expect(extractDependenciesMock).toHaveBeenCalledWith("/tmp/cloned-repo", {
+      repositoryRoot: "/tmp/cloned-repo",
+      exclude: ["samples/**"],
+    });
+  });
+
+  it("omits exclusions when none are given", async () => {
+    await runDepsCommand("https://github.com/test/repo", {});
+    expect(extractDependenciesMock).toHaveBeenCalledWith("/tmp/cloned-repo", {
+      repositoryRoot: "/tmp/cloned-repo",
+    });
+  });
+
+  it("reports truncated discovery in JSON and on stderr", async () => {
+    extractDependenciesMock.mockResolvedValueOnce({ ...makeDeps(), discoveryTruncated: true });
+    await runDepsCommand("https://github.com/test/repo", { json: true });
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(JSON.parse(printed).discoveryTruncated).toBe(true);
+    expect(errorSpy.mock.calls.map((c) => String(c[0])).join("\n")).toContain(
+      "discovery hit its limit"
+    );
+  });
+
+  it("warns about truncated discovery in the human report", async () => {
+    extractDependenciesMock.mockResolvedValueOnce({ ...makeDeps(), discoveryTruncated: true });
+    await runDepsCommand("https://github.com/test/repo", {});
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("discovery hit its limit");
+  });
+
+  it("omits the truncation field from complete JSON reports", async () => {
+    await runDepsCommand("https://github.com/test/repo", { json: true });
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(JSON.parse(printed)).not.toHaveProperty("discoveryTruncated");
+  });
+
   it("exits 1 when the repository cannot be resolved", async () => {
     resolveRepoMock.mockRejectedValueOnce(new Error("nope"));
     await expect(runDepsCommand("https://github.com/test/repo", {})).rejects.toThrow(

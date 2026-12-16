@@ -182,6 +182,37 @@ describe("runSecurityCommand", () => {
     expect(mockCleanup).toHaveBeenCalled();
   });
 
+  it("exposes an incomplete walk in JSON and fails the gate even with a passing score", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanWalkIncomplete: true });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { check: true, json: true, minScore: 0 })
+    ).rejects.toThrow("process.exit");
+    expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({
+      scanTruncated: false,
+      scanWalkIncomplete: true,
+      score: 90,
+    });
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(mockCleanup).toHaveBeenCalled();
+  });
+
+  it("warns about an incomplete walk in text mode and only fails with --check", async () => {
+    scanMock.mockResolvedValue({ files: [], readme: null, stack: {}, scanWalkIncomplete: true });
+    await runSecurityCommand("https://github.com/test/repo", {});
+    expect(mockExit).not.toHaveBeenCalled();
+    const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(printed).toContain("could not be read");
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { check: true, minScore: 0 })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("reports a complete walk as such in JSON", async () => {
+    await runSecurityCommand("https://github.com/test/repo", { json: true });
+    expect(JSON.parse(String(logSpy.mock.calls[0][0])).scanWalkIncomplete).toBe(false);
+  });
+
   it("resolves and reports on a local path", async () => {
     resolveRepoMock.mockResolvedValue(localSource());
     await runSecurityCommand("./local-repo", {});
@@ -209,5 +240,75 @@ describe("runSecurityCommand", () => {
       "process.exit"
     );
     expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("emits OASIS SARIF 2.1.0 with --format sarif and rejects unknown formats", async () => {
+    analyzeSecurityPatternsMock.mockResolvedValueOnce({
+      ...makeAnalysis(60),
+      findings: [
+        {
+          category: "Injection",
+          title: "Dynamic eval usage",
+          description: "Avoid eval on untrusted input.",
+          severity: "high",
+          file: "src/app.ts",
+          line: 42,
+          recommendation: "Use a safe parser.",
+        },
+        {
+          category: "Injection",
+          title: "Dynamic eval usage",
+          description: "Duplicate finding in another file.",
+          severity: "high",
+          file: "src/other.ts",
+          line: 9,
+        },
+      ],
+    });
+    await runSecurityCommand("https://github.com/test/repo", { format: "sarif" });
+    expect(analyzeSecurityPatternsMock).toHaveBeenCalledWith("/tmp/cloned-repo", [], undefined, {
+      maxSourceFiles: Infinity,
+    });
+    const sarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(sarif.version).toBe("2.1.0");
+    expect(sarif.runs[0].tool.driver.name).toBe("repo-bootcamp");
+    expect(sarif.runs[0].invocations).toEqual([{ executionSuccessful: true }]);
+    expect(sarif.runs[0].tool.driver.rules).toHaveLength(1);
+    expect(sarif.runs[0].tool.driver.rules[0].properties["security-severity"]).toBe("7.8");
+    expect(sarif.runs[0].results).toHaveLength(2);
+    expect(sarif.runs[0].results[0].locations[0].physicalLocation).toEqual({
+      artifactLocation: { uri: "src/app.ts" },
+      region: { startLine: 42 },
+    });
+
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { format: "xml" as never })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+  });
+
+  it("marks SARIF incomplete and exits non-zero on truncated scans even without --check", async () => {
+    scanMock.mockResolvedValueOnce({ files: [], readme: null, stack: {}, scanTruncated: true });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { format: "sarif" })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    const walkSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(walkSarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(walkSarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
+
+    logSpy.mockClear();
+    mockExit.mockClear();
+    analyzeSecurityPatternsMock.mockResolvedValueOnce({
+      ...makeAnalysis(90),
+      sourceFilesTruncated: true,
+    });
+    await expect(
+      runSecurityCommand("https://github.com/test/repo", { format: "sarif" })
+    ).rejects.toThrow("process.exit");
+    expect(mockExit).toHaveBeenCalledWith(1);
+    const sourceSarif = JSON.parse(String(logSpy.mock.calls[0]?.[0]));
+    expect(sourceSarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(sourceSarif.runs[0].invocations[0].toolExecutionNotifications).toHaveLength(1);
   });
 });

@@ -3,12 +3,21 @@ import chalk from "chalk";
 import { buildImportGraph } from "../impact.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import { SOURCE_EXT, isTestFile } from "../cycles.js";
+import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp coupling` command. */
 export interface CouplingCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the coupling map as JSON for machine consumption. */
   json?: boolean;
   /** How many entries to show per section. Defaults to 12. */
@@ -126,11 +135,14 @@ export async function runCouplingCommand(
 
   await withResolvedRepo(repoUrl, opts, "Coupling analysis failed", async (repoSource) => {
     const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
     // An extra entry distinguishes a partial scan from one that exactly fits the cap.
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles + 1);
+    const scan = scanOpts
+      ? await scanRepositoryFiles(repoSource.path, maxFiles + 1, scanOpts)
+      : await scanRepositoryFiles(repoSource.path, maxFiles + 1);
     const scanTruncated = scan.files.length > maxFiles;
     const files = scanTruncated ? scan.files.slice(0, maxFiles) : scan.files;
-    const graph = await buildImportGraph(repoSource.path, files);
+    const graph = await buildImportGraph(scanRoot, files);
 
     const modules: ModuleCoupling[] = [...graph.entries()]
       .filter(([file]) => SOURCE_EXT.test(file))

@@ -12,7 +12,12 @@ import {
   type ScanSnapshot,
 } from "../src/scan-baseline.js";
 
-const metadata = { schemaVersion: 1, analyzerVersion: "2.0.0", maxFiles: 500 };
+const metadata = {
+  schemaVersion: 2,
+  analyzerVersion: "2.0.0",
+  maxFiles: 500,
+  scope: { exclude: [] as string[] },
+};
 function snapshot(): ScanSnapshot {
   return {
     metadata: { ...metadata },
@@ -56,7 +61,7 @@ describe("scan baseline validation", () => {
     expect(() => parseScanSnapshot(input, metadata)).toThrow("missing scan metadata");
   });
   it.each([
-    { schemaVersion: 2 },
+    { schemaVersion: 3 },
     { analyzerVersion: "2.0.1" },
     { maxFiles: 100 },
     { maxFiles: "500" },
@@ -65,6 +70,43 @@ describe("scan baseline validation", () => {
       parseScanSnapshot({ ...snapshot(), metadata: { ...metadata, ...change } }, metadata)
     ).toThrow("incompatible");
   });
+  it("rejects baselines generated with a different package or exclusion scope", () => {
+    expect(() =>
+      parseScanSnapshot(
+        {
+          ...snapshot(),
+          metadata: { ...metadata, scope: { subdir: "packages/a", exclude: ["dist/**"] } },
+        },
+        metadata
+      )
+    ).toThrow("scan scope");
+  });
+  it("compares exclusions as a set, independent of order", () => {
+    const expected = { ...metadata, scope: { subdir: "packages/a", exclude: ["a/**", "b/**"] } };
+    const input = {
+      ...snapshot(),
+      metadata: { ...expected, scope: { exclude: ["b/**", "a/**"], subdir: "packages/a" } },
+    };
+    expect(parseScanSnapshot(input, expected).metadata).toEqual(expected);
+  });
+  it.each([
+    { exclude: [] },
+    { subdir: "packages/a", exclude: ["dist/**"] },
+    { subdir: "packages/b", exclude: [] },
+  ])("rejects a scoped run against a baseline with another scope: %j", (scope) => {
+    const expected = { ...metadata, scope: { subdir: "packages/a", exclude: [] as string[] } };
+    expect(() =>
+      parseScanSnapshot({ ...snapshot(), metadata: { ...metadata, scope } }, expected)
+    ).toThrow("scan scope");
+  });
+  it.each([undefined, null, {}, { exclude: "dist/**" }, { subdir: 1, exclude: [] }])(
+    "rejects baselines without a well-formed scope, even for an unscoped run: %j",
+    (scope) => {
+      expect(() =>
+        parseScanSnapshot({ ...snapshot(), metadata: { ...metadata, scope } }, metadata)
+      ).toThrow("scan scope");
+    }
+  );
   it.each([NaN, Infinity, -1, 101, "70", null])("rejects invalid scores: %j", (value) => {
     const input = snapshot();
     expect(() =>
@@ -89,6 +131,22 @@ describe("scan baseline validation", () => {
     const parsed = parseScanSnapshot(complete, metadata);
     expect(parsed).toEqual(complete);
     expect(compareScanSnapshots(parsed, complete).regressed).toBe(false);
+  });
+  it("rejects baselines whose file walk could not read every directory", () => {
+    expect(() =>
+      parseScanSnapshot({ ...snapshot(), scanTruncated: false, scanWalkIncomplete: true }, metadata)
+    ).toThrow("Baseline scan may be incomplete");
+    expect(() =>
+      parseScanSnapshot({ ...snapshot(), scanWalkIncomplete: "true" }, metadata)
+    ).toThrow("Invalid baseline scan report");
+    expect(parseScanSnapshot({ ...snapshot(), scanWalkIncomplete: false }, metadata)).toEqual(
+      snapshot()
+    );
+  });
+  it("refuses comparison when the current scan walk was incomplete", () => {
+    expect(() =>
+      compareScanSnapshots(snapshot(), { ...snapshot(), scanWalkIncomplete: true })
+    ).toThrow("Baseline scan may be incomplete");
   });
   it("rejects malformed completeness fields and above-limit counts", () => {
     expect(() => parseScanSnapshot({ ...snapshot(), scanTruncated: "false" }, metadata)).toThrow(

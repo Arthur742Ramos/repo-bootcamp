@@ -197,6 +197,39 @@ describe("parseGitHubUrl", () => {
     expect(result.repo).toBe("repo");
   });
 
+  it.each([
+    ["http://github.com/owner/repo", "https://github.com/owner/repo"],
+    ["https://github.com:8443/owner/repo", "https://github.com/owner/repo"],
+    ["http://gitlab.com:8080/group/repo", "https://gitlab.com/group/repo"],
+    ["http://bitbucket.org/owner/repo", "https://bitbucket.org/owner/repo"],
+    [
+      "http://dev.azure.com:8080/org/project/_git/repo",
+      "https://dev.azure.com/org/project/_git/repo",
+    ],
+  ])("canonicalizes built-in host %s to its HTTPS endpoint", (input, expected) => {
+    expect(parseGitHubUrl(input).url).toBe(expected);
+  });
+
+  it("keeps canonical HTTPS for a built-in host even when it is also custom-mapped", () => {
+    const result = parseGitHubUrl("http://github.com:8080/owner/repo", {
+      customHosts: { "github.com": "github" },
+    });
+    expect(result.url).toBe("https://github.com/owner/repo");
+  });
+
+  it("preserves scheme and port for operator-configured custom hosts", () => {
+    expect(
+      parseGitHubUrl("http://git.corp.example:8080/owner/repo", {
+        customHosts: { "git.corp.example": "github" },
+      }).url
+    ).toBe("http://git.corp.example:8080/owner/repo");
+    expect(
+      parseGitHubUrl("https://ado.corp.example:8443/Collection/Project/_git/repo", {
+        customHosts: { "ado.corp.example": "azure-devops" },
+      }).url
+    ).toBe("https://ado.corp.example:8443/Collection/Project/_git/repo");
+  });
+
   it("throws on non-supported host URL with similar structure", () => {
     expect(() => parseGitHubUrl("https://sourcehut.org/owner/repo")).toThrow("Invalid GitHub URL");
   });
@@ -214,6 +247,50 @@ describe("parseGitHubUrl", () => {
   it("constructs correct URL format", () => {
     const result = parseGitHubUrl("git@github.com:owner/repo.git");
     expect(result.url).toBe("https://github.com/owner/repo");
+  });
+
+  it("parses Azure DevOps URLs with spaces in project and repository names", () => {
+    const httpsRepo = parseGitHubUrl("https://dev.azure.com/org/My%20Project/_git/My%20Repo");
+    expect(httpsRepo).toMatchObject({
+      owner: "org/My Project",
+      repo: "My Repo",
+      fullName: "org/My Project/My Repo",
+      url: "https://dev.azure.com/org/My%20Project/_git/My%20Repo",
+      provider: "azure-devops",
+      host: "dev.azure.com",
+    });
+
+    const shortForm = parseGitHubUrl("https://dev.azure.com/org/_git/My%20Project.git");
+    expect(shortForm).toMatchObject({
+      owner: "org/My Project",
+      repo: "My Project",
+      url: "https://dev.azure.com/org/My%20Project/_git/My%20Project",
+    });
+
+    const sshRepo = parseGitHubUrl("git@ssh.dev.azure.com:v3/org/My%20Project/My%20Repo");
+    expect(sshRepo).toMatchObject({
+      owner: "org/My Project",
+      repo: "My Repo",
+      url: "https://dev.azure.com/org/My%20Project/_git/My%20Repo",
+      cloneUrl: "git@ssh.dev.azure.com:v3/org/My%20Project/My%20Repo",
+      provider: "azure-devops",
+      host: "dev.azure.com",
+    });
+  });
+
+  it.each([
+    "https://dev.azure.com/my%20org/Project/_git/repo",
+    "https://dev.azure.com/org/%2E%2E/_git/repo",
+    "https://dev.azure.com/org/a%2Fb/_git/repo",
+    "https://dev.azure.com/org/a%5Cb/_git/repo",
+    "https://dev.azure.com/org/a%3Fb/_git/repo",
+    "https://dev.azure.com/org/a%23b/_git/repo",
+    "https://dev.azure.com/org/%20Leading/_git/repo",
+    "https://dev.azure.com/org/Trailing%20/_git/repo",
+    "https://dev.azure.com/org/Bad%0AProj/_git/repo",
+    "https://dev.azure.com/org/Bad%ZZProj/_git/repo",
+  ])("rejects invalid Azure DevOps URL segment: %s", (badUrl) => {
+    expect(() => parseGitHubUrl(badUrl)).toThrow("Invalid GitHub URL");
   });
 });
 

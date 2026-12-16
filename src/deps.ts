@@ -3,7 +3,11 @@
  * Extracts and visualizes dependencies from various package managers
  */
 
+import { readdir, realpath, stat } from "fs/promises";
+import { dirname, isAbsolute, join, posix, relative, sep } from "path";
 import { readContainedFile } from "./fs-safe.js";
+import { createFileExclusionMatcher, walkRepositoryFiles } from "./scan-walk.js";
+import { SKIP_DIRS } from "./utils.js";
 import { isWellFormedSourceText, sourcePathCode } from "./source-links.js";
 import { scanTomlMetadata } from "./toml-metadata-scan.js";
 import { projectCargoDependencies } from "./cargo-projection.js";
@@ -13,6 +17,7 @@ import { isRootLocalRequirementReference } from "./root-requirement-admission.js
 import { isToolingOnlyPyproject } from "./tooling-pyproject.js";
 import { POETRY_METADATA_PREFIX, projectPoetryDependencies } from "./poetry-projection.js";
 import { tomlArrayBodies, tomlArrayStrings } from "./toml-string-scan.js";
+import type { FileInfo } from "./types.js";
 import categoryPatternsJson from "./data/category-patterns.json" with { type: "json" };
 
 /**
@@ -24,7 +29,7 @@ export interface Dependency {
   type: "runtime" | "dev" | "peer" | "optional";
   description?: string;
   /** Present only when multiple ecosystems contribute dependencies. */
-  ecosystem?: "node" | "rust" | "python" | "go";
+  ecosystem?: "node" | "rust" | "python" | "go" | "dotnet" | "java";
   sourceFile?: string;
 }
 
@@ -48,6 +53,11 @@ export interface DependencyAnalysis {
   dev: Dependency[];
   peer: Dependency[];
   categories: DependencyCategory[];
+  /**
+   * Present (true) when bounded nested-manifest discovery stopped early, so
+   * some selected manifests may be missing from this result.
+   */
+  discoveryTruncated?: boolean;
 }
 
 /**
@@ -484,13 +494,575 @@ async function extractGoDependencies(repoPath: string): Promise<DependencyAnalys
   }
 }
 
+function stripXmlComments(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+function parseXmlAttributes(rawAttrs: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const pattern = /([A-Za-z_][A-Za-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  for (const match of rawAttrs.matchAll(pattern)) {
+    attrs[match[1].toLowerCase()] = (match[2] ?? match[3] ?? "").trim();
+  }
+  return attrs;
+}
+
+function extractXmlTagText(block: string, tag: string): string | undefined {
+  const match = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "i").exec(block);
+  return match ? match[1].trim() : undefined;
+}
+
+function buildCategories(deps: Dependency[]): DependencyCategory[] {
+  const categoryMap = new Map<string, string[]>();
+  for (const dep of deps) {
+    const category = categorizeDependency(dep.name.toLowerCase());
+    if (category) {
+      const list = categoryMap.get(category) ?? [];
+      if (!list.includes(dep.name)) list.push(dep.name);
+      categoryMap.set(category, list);
+    }
+  }
+  return Array.from(categoryMap, ([name, names]) => ({ name, deps: names })).sort(
+    (a, b) => b.deps.length - a.deps.length
+  );
+}
+
+/** Root-level names that mark a .NET solution or project tree. */
+const DOTNET_MARKER_PATTERN =
+  /^(?:.+\.(?:sln|slnx|slnf|csproj|fsproj|vbproj)|directory\.(?:packages|build)\.props|directory\.build\.targets|global\.json|nuget\.config|packages\.config)$/i;
+
+/**
+ * True when the selected root, or a directory between it and the repository
+ * root, contains a .NET marker. Only directory listings of those directories
+ * are read (Dirent types, no per-entry stat), so nothing below them is touched.
+ */
+async function hasDotnetSignal(selectedRoot: string, repositoryRoot: string): Promise<boolean> {
+  let current = selectedRoot;
+  while (true) {
+    try {
+      const entries = await readdir(current, { withFileTypes: true });
+      if (entries.some((entry) => entry.isFile() && DOTNET_MARKER_PATTERN.test(entry.name))) {
+        return true;
+      }
+    } catch {
+      // Unreadable directories contribute no signal.
+    }
+    if (current === repositoryRoot) return false;
+    const parent = dirname(current);
+    const fromRoot = relative(repositoryRoot, parent);
+    if (parent === current || isAbsolute(fromRoot) || fromRoot.startsWith("..")) return false;
+    current = parent;
+  }
+}
+
+/** Regular files directly in `root`, from Dirent types only, honoring exclusions. */
+async function listRootFiles(root: string, exclude?: readonly string[]): Promise<FileInfo[]> {
+  const excluded = exclude?.length ? createFileExclusionMatcher(root, exclude) : null;
+  try {
+    const entries = await readdir(root, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isFile() && !excluded?.(entry.name))
+      .map((entry) => ({ path: entry.name, size: 0, isDirectory: false }));
+  } catch {
+    return [];
+  }
+}
+
+/** Entries visited by the fallback .NET discovery walk (files and directories). */
+const MAX_DOTNET_DISCOVERY_ENTRIES = 20_000;
+/** Project files (and separately packages.config files) read per extraction. */
+const MAX_DOTNET_PROJECT_FILES = 500;
+const DOTNET_PROJECT_PATTERN = /\.(?:csproj|fsproj|vbproj)$/i;
+const DOTNET_DEV_PATH_PATTERN = /(?:^|[/. -])(?:test|tests|build|tools?)(?:[/. -]|$)/i;
+const CENTRAL_PACKAGES_FILE = "Directory.Packages.props";
+
+/** Effective file selection supplied by a scoped scan or command. */
+interface DependencySelection {
+  /** Scanned inventory, relative to the selected root (already filtered). */
+  files?: readonly FileInfo[];
+  /** Extra exclusion globs, applied when no inventory is supplied. */
+  exclude?: readonly string[];
+}
+
+interface DependencyCollector {
+  runtime: Dependency[];
+  dev: Dependency[];
+  add(name: string, version: string, isDev: boolean, sourceFile?: string): void;
+}
+
+/**
+ * Collect unique dependencies case-insensitively. A runtime reference wins over
+ * development-only references regardless of the order they are visited in, so a
+ * test project sorted before a production project cannot hide runtime usage.
+ */
+function createDependencyCollector(): DependencyCollector {
+  const runtime: Dependency[] = [];
+  const dev: Dependency[] = [];
+  const byName = new Map<string, Dependency>();
+  const add = (name: string, version: string, isDev: boolean, sourceFile?: string): void => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const key = trimmed.toLowerCase();
+    const existing = byName.get(key);
+    if (existing && (isDev || existing.type === "runtime")) return;
+    const entry: Dependency = {
+      name: trimmed,
+      version: version.trim() || "*",
+      type: isDev ? "dev" : "runtime",
+      ...(sourceFile !== undefined ? { sourceFile } : {}),
+    };
+    if (existing) dev.splice(dev.indexOf(existing), 1);
+    byName.set(key, entry);
+    if (isDev) dev.push(entry);
+    else runtime.push(entry);
+  };
+  return { runtime, dev, add };
+}
+
+/**
+ * Decide whether a root-level manifest of the selected directory is part of the
+ * effective selection: scanned inventories are authoritative, otherwise extra
+ * exclusion globs are honored with the walker's own matching semantics.
+ */
+async function rootFileSelector(
+  repoPath: string,
+  selection: DependencySelection
+): Promise<(path: string) => boolean> {
+  if (selection.files) {
+    const selected = new Set(
+      selection.files.filter((file) => !file.isDirectory).map((file) => file.path)
+    );
+    return (path) => selected.has(path);
+  }
+  if (!selection.exclude?.length) return () => true;
+  const root = await realpath(repoPath).catch(() => repoPath);
+  const excluded = createFileExclusionMatcher(root, selection.exclude);
+  return (path) => !excluded(path);
+}
+
+interface CentralPackages {
+  /** Repository-relative path of the central package file. */
+  path: string;
+  versions: Map<string, string>;
+  entries: { name: string; version: string }[];
+}
+
+function parseCentralPackages(path: string, content: string): CentralPackages {
+  const versions = new Map<string, string>();
+  const entries: { name: string; version: string }[] = [];
+  for (const match of stripXmlComments(content).matchAll(
+    /<PackageVersion\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageVersion>)/gi
+  )) {
+    const attrs = parseXmlAttributes(match[1]);
+    const name = attrs.include || attrs.update;
+    const version =
+      attrs.version || (match[2] ? extractXmlTagText(match[2], "Version") : undefined);
+    if (!name) continue;
+    entries.push({ name, version: version || "*" });
+    if (version) versions.set(name.toLowerCase(), version);
+  }
+  return { path, versions, entries };
+}
+
+/**
+ * Extract .NET / NuGet dependencies from project files (.csproj, .fsproj,
+ * .vbproj) and packages.config files anywhere in the effective selection.
+ * Each project resolves centrally managed versions from its nearest
+ * Directory.Packages.props: selected files inside the selected root, then the
+ * selected root's ancestors up to the repository boundary.
+ */
+async function extractDotnetDependencies(
+  repoPath: string,
+  onSource?: (source: string) => void,
+  repositoryRoot: string = repoPath,
+  selection: DependencySelection = {},
+  onTruncated?: () => void
+): Promise<DependencyAnalysis | null> {
+  const [selectedRoot, actualRepositoryRoot] = await Promise.all([
+    realpath(repoPath),
+    realpath(repositoryRoot),
+  ]);
+  const MAX_MANIFEST_BYTES = 1_000_000;
+  const MAX_TOTAL_READ_BYTES = 10_000_000;
+  let totalReadBytes = 0;
+  const readManifest = async (root: string, path: string): Promise<string | null> => {
+    try {
+      const metadata = await stat(join(root, path));
+      if (
+        !metadata.isFile() ||
+        metadata.size > MAX_MANIFEST_BYTES ||
+        totalReadBytes + metadata.size > MAX_TOTAL_READ_BYTES
+      ) {
+        return null;
+      }
+      totalReadBytes += metadata.size;
+      return await readContainedFile(root, path);
+    } catch {
+      return null;
+    }
+  };
+  const sourcePath = (path: string): string =>
+    relative(actualRepositoryRoot, join(selectedRoot, path)).split(sep).join("/");
+  const collector = createDependencyCollector();
+  const sources: string[] = [];
+  let truncated = false;
+
+  // The inventory is the effective selection: a scoped scan's file list, or a
+  // bounded walk honoring the same skip directories and extra exclusions.
+  let inventory = selection.files;
+  if (!inventory && !(await hasDotnetSignal(selectedRoot, actualRepositoryRoot))) {
+    // Without any .NET marker nearby, do not crawl the tree: standalone `deps`
+    // must not enumerate (or stat) unrelated directories such as local
+    // requirement origins. Root-level Dirents are enough here.
+    inventory = await listRootFiles(selectedRoot, selection.exclude);
+  }
+  if (!inventory) {
+    const walked = await walkRepositoryFiles(selectedRoot, MAX_DOTNET_DISCOVERY_ENTRIES + 1, [
+      ...Array.from(SKIP_DIRS).flatMap((dir) => [`**/${dir}`, `**/${dir}/**`]),
+      ...(selection.exclude ?? []),
+    ]);
+    if (walked.length > MAX_DOTNET_DISCOVERY_ENTRIES) {
+      truncated = true;
+      walked.length = MAX_DOTNET_DISCOVERY_ENTRIES;
+    }
+    inventory = walked;
+  }
+  const selectedFiles = new Set(
+    inventory.filter((file) => !file.isDirectory).map((file) => file.path)
+  );
+
+  // Ancestors of the selected root (nearest first, up to the repository root)
+  // may deliberately provide central versions to a selected package.
+  const ancestorCentralPaths: string[] = [];
+  let ancestor = selectedRoot;
+  while (ancestor !== actualRepositoryRoot) {
+    const parent = dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+    const ancestorPath = relative(actualRepositoryRoot, ancestor);
+    if (isAbsolute(ancestorPath) || ancestorPath === ".." || ancestorPath.startsWith(`..${sep}`)) {
+      break;
+    }
+    ancestorCentralPaths.push(
+      relative(actualRepositoryRoot, join(ancestor, CENTRAL_PACKAGES_FILE)).split(sep).join("/")
+    );
+  }
+
+  const centralFiles = new Map<string, Promise<CentralPackages | null>>();
+  const loadCentral = (root: string, path: string, source: string) => {
+    let pending = centralFiles.get(source);
+    if (!pending) {
+      pending = readManifest(root, path).then((content) =>
+        content === null ? null : parseCentralPackages(source, content)
+      );
+      centralFiles.set(source, pending);
+    }
+    return pending;
+  };
+  const nearestCentral = async (directory: string): Promise<CentralPackages | null> => {
+    let current = directory === "." ? "" : directory;
+    while (true) {
+      const candidate = current ? `${current}/${CENTRAL_PACKAGES_FILE}` : CENTRAL_PACKAGES_FILE;
+      if (selectedFiles.has(candidate)) {
+        const central = await loadCentral(selectedRoot, candidate, sourcePath(candidate));
+        if (central) return central;
+      }
+      if (!current) break;
+      const parent = posix.dirname(current);
+      current = parent === "." ? "" : parent;
+    }
+    for (const candidate of ancestorCentralPaths) {
+      const central = await loadCentral(actualRepositoryRoot, candidate, candidate);
+      if (central) return central;
+    }
+    return null;
+  };
+
+  const rootCentral = await nearestCentral("");
+  if (rootCentral) sources.push(rootCentral.path);
+
+  const capped = (paths: string[]): string[] => {
+    paths.sort((a, b) => a.localeCompare(b));
+    if (paths.length <= MAX_DOTNET_PROJECT_FILES) return paths;
+    truncated = true;
+    return paths.slice(0, MAX_DOTNET_PROJECT_FILES);
+  };
+  const projectFiles = capped(
+    [...selectedFiles].filter((path) => DOTNET_PROJECT_PATTERN.test(path))
+  );
+  const packagesConfigFiles = capped(
+    [...selectedFiles].filter((path) => posix.basename(path).toLowerCase() === "packages.config")
+  );
+
+  for (const projectFile of projectFiles) {
+    const rawContent = await readManifest(selectedRoot, projectFile);
+    if (rawContent === null) continue;
+    const content = stripXmlComments(rawContent);
+    const declaringFile = sourcePath(projectFile);
+    sources.push(declaringFile);
+    const central = await nearestCentral(posix.dirname(projectFile));
+    for (const match of content.matchAll(
+      /<PackageReference\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageReference>)/gi
+    )) {
+      const attrs = parseXmlAttributes(match[1]);
+      const body = match[2] ?? "";
+      const name = attrs.include || attrs.update;
+      if (!name) continue;
+      const rawVersion =
+        attrs.version ||
+        attrs.versionoverride ||
+        extractXmlTagText(body, "Version") ||
+        extractXmlTagText(body, "VersionOverride") ||
+        central?.versions.get(name.toLowerCase()) ||
+        "*";
+      const isDev =
+        attrs.developmentdependency === "true" ||
+        extractXmlTagText(body, "DevelopmentDependency")?.toLowerCase() === "true" ||
+        DOTNET_DEV_PATH_PATTERN.test(projectFile);
+      collector.add(name, rawVersion, isDev, declaringFile);
+    }
+  }
+
+  // Legacy packages.config files live beside their projects.
+  for (const configFile of packagesConfigFiles) {
+    const rawContent = await readManifest(selectedRoot, configFile);
+    if (rawContent === null) continue;
+    const content = stripXmlComments(rawContent);
+    const declaringFile = sourcePath(configFile);
+    sources.push(declaringFile);
+    const testScoped = DOTNET_DEV_PATH_PATTERN.test(configFile);
+    for (const match of content.matchAll(/<package\b([^>]*?)\/?>/gi)) {
+      const attrs = parseXmlAttributes(match[1]);
+      if (attrs.id) {
+        collector.add(
+          attrs.id,
+          attrs.version || "*",
+          attrs.developmentdependency === "true" || testScoped,
+          declaringFile
+        );
+      }
+    }
+  }
+
+  // A selected root that only owns Directory.Packages.props (e.g. the root of a
+  // multi-project repo whose projects were not selected) still declares its
+  // central packages. Inherited ancestor files only resolve selected references.
+  if (
+    collector.runtime.length === 0 &&
+    collector.dev.length === 0 &&
+    rootCentral &&
+    rootCentral.versions.size > 0 &&
+    rootCentral.path === sourcePath(CENTRAL_PACKAGES_FILE)
+  ) {
+    for (const { name, version } of rootCentral.entries) {
+      collector.add(name, version, false, rootCentral.path);
+    }
+  }
+
+  if (truncated) onTruncated?.();
+  const { runtime, dev } = collector;
+  const totalCount = runtime.length + dev.length;
+  if (totalCount === 0) return null;
+  onSource?.(sources[0] ?? rootCentral?.path ?? CENTRAL_PACKAGES_FILE);
+  return {
+    packageManager: "nuget",
+    totalCount,
+    runtime,
+    dev,
+    peer: [],
+    categories: buildCategories([...runtime, ...dev]),
+  };
+}
+
+function stripCStyleComments(source: string): string {
+  const out: string[] = [];
+  let quote = "";
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out.push(ch);
+      if (ch === "\\" && i + 1 < source.length) {
+        out.push(source[++i]);
+      } else if (ch === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out.push(ch);
+    } else if (ch === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      if (end === -1) break;
+      i = end + 1;
+      out.push(" ");
+    } else if (ch === "/" && next === "/") {
+      let end = i + 2;
+      while (end < source.length && source[end] !== "\n" && source[end] !== "\r") end++;
+      i = end - 1;
+    } else {
+      out.push(ch);
+    }
+  }
+  return out.join("");
+}
+
+/**
+ * Extract Java / JVM dependencies from Maven (pom.xml) or Gradle
+ * (build.gradle.kts / build.gradle).
+ */
+async function extractJavaDependencies(
+  repoPath: string,
+  onSource?: (source: string) => void,
+  selection: DependencySelection = {}
+): Promise<DependencyAnalysis | null> {
+  // Excluded or unscanned build files do not contribute, matching the selection
+  // other scoped reports use.
+  const isSelected = await rootFileSelector(repoPath, selection);
+  // 1. Maven pom.xml
+  try {
+    if (!isSelected("pom.xml")) throw new Error("pom.xml is not selected");
+    const rawPom = stripXmlComments(await readContainedFile(repoPath, "pom.xml"));
+    const props = new Map<string, string>();
+    const propsBlock = /<properties\b[^>]*>([\s\S]*?)<\/properties>/i.exec(rawPom)?.[1];
+    if (propsBlock) {
+      for (const match of propsBlock.matchAll(/<([A-Za-z0-9._-]+)>([^<]*)<\/\1>/g)) {
+        props.set(match[1], match[2].trim());
+      }
+    }
+    const resolveProp = (val: string | undefined): string => {
+      if (!val) return "*";
+      return val.replace(/\$\{([^}]+)\}/g, (full, key: string) => props.get(key.trim()) ?? full);
+    };
+
+    const stripXmlBlock = (xml: string, tag: string): string =>
+      xml.replace(new RegExp(`<${tag}(?:\\s[^>]*)?(?<!/)>[\\s\\S]*?<\\/${tag}\\s*>`, "gi"), "");
+
+    // Exclude <dependencyManagement> and plugin blocks (<build>, <reporting>, <plugins>)
+    // so BOM entries and build/reporting plugin dependencies are not reported as project deps
+    const directXml = ["dependencyManagement", "build", "reporting", "plugins"].reduce(
+      stripXmlBlock,
+      rawPom
+    );
+    const { runtime, dev, add } = createDependencyCollector();
+
+    for (const block of directXml.matchAll(
+      /<dependency(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/dependency\s*>/gi
+    )) {
+      const body = block[1];
+      const groupId = extractXmlTagText(body, "groupId");
+      const artifactId = extractXmlTagText(body, "artifactId");
+      if (!groupId || !artifactId) continue;
+      const version = resolveProp(extractXmlTagText(body, "version"));
+      const scope = (extractXmlTagText(body, "scope") || "compile").toLowerCase();
+      add(`${groupId}:${artifactId}`, version, scope === "test" || scope === "provided");
+    }
+
+    const totalCount = runtime.length + dev.length;
+    if (totalCount > 0) {
+      onSource?.("pom.xml");
+      return {
+        packageManager: "maven",
+        totalCount,
+        runtime,
+        dev,
+        peer: [],
+        categories: buildCategories([...runtime, ...dev]),
+      };
+    }
+  } catch {
+    // No pom.xml
+  }
+
+  // 2. Gradle build.gradle.kts / build.gradle
+  for (const gradleFile of ["build.gradle.kts", "build.gradle"] as const) {
+    try {
+      if (!isSelected(gradleFile)) continue;
+      const cleaned = stripCStyleComments(await readContainedFile(repoPath, gradleFile));
+      const collector = createDependencyCollector();
+      const { runtime, dev } = collector;
+      const devConfigs = new Set([
+        "testimplementation",
+        "testruntimeonly",
+        "testcompileonly",
+        "testcompile",
+        "compileonly",
+        "annotationprocessor",
+        "kapt",
+        "ksp",
+      ]);
+
+      const add = (config: string, name: string, version: string): void =>
+        collector.add(name, version, devConfigs.has(config.toLowerCase()));
+
+      const configPattern =
+        /\b(implementation|api|runtimeOnly|compileOnly|testImplementation|testRuntimeOnly|testCompileOnly|annotationProcessor|kapt|ksp|compile|testCompile)\s*(?:\(\s*|\s+)["']([^"'\s:]+:[^"'\s:]+(?::[^"'\s:]+)?)["']/g;
+      for (const match of cleaned.matchAll(configPattern)) {
+        const [, config, coords] = match;
+        const parts = coords.split(":");
+        add(config, `${parts[0]}:${parts[1]}`, parts[2] || "*");
+      }
+
+      const mapPattern =
+        /\b(implementation|api|runtimeOnly|compileOnly|testImplementation|testRuntimeOnly|testCompileOnly|annotationProcessor|kapt|ksp|compile|testCompile)\s*(?:\(\s*([^)]+)\)|\s+([^\r\n]+))/g;
+      for (const match of cleaned.matchAll(mapPattern)) {
+        const [, config, parenthesizedArgs, bareArgs] = match;
+        const args = parenthesizedArgs ?? bareArgs ?? "";
+        const group = /\bgroup\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1];
+        const artifact = /\bname\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1];
+        if (!group || !artifact) continue;
+        const version = /\bversion\s*[:=]\s*["']([^"']+)["']/.exec(args)?.[1] || "*";
+        add(config, `${group}:${artifact}`, version);
+      }
+
+      const totalCount = runtime.length + dev.length;
+      if (totalCount > 0) {
+        onSource?.(gradleFile);
+        return {
+          packageManager: "gradle",
+          totalCount,
+          runtime,
+          dev,
+          peer: [],
+          categories: buildCategories([...runtime, ...dev]),
+        };
+      }
+    } catch {
+      // Try next Gradle filename
+    }
+  }
+
+  return null;
+}
+
 /**
  * Extract dependencies from the repository
  */
-export async function extractDependencies(repoPath: string): Promise<DependencyAnalysis | null> {
+export async function extractDependencies(
+  repoPath: string,
+  options: {
+    repositoryRoot?: string;
+    /** Scoped scan inventory relative to `repoPath`; it defines the selection. */
+    files?: readonly FileInfo[];
+    /** Extra exclusion globs for discovery when no inventory is supplied. */
+    exclude?: readonly string[];
+  } = {}
+): Promise<DependencyAnalysis | null> {
+  const selection: DependencySelection = {
+    ...(options.files ? { files: options.files } : {}),
+    ...(options.exclude?.length ? { exclude: options.exclude } : {}),
+  };
+  let discoveryTruncated = false;
+  const reportTruncation = (
+    analysis: DependencyAnalysis | null | undefined
+  ): DependencyAnalysis | null =>
+    analysis && discoveryTruncated ? { ...analysis, discoveryTruncated: true } : (analysis ?? null);
   // Keep each extractor's own precedence and parsing rules. Only combine
   // ecosystems that actually contribute records at the selected root.
   let pythonSource = "pyproject.toml";
+  let dotnetSource = "Directory.Packages.props";
+  let javaSource = "pom.xml";
   const results = [
     {
       result: await extractNpmDependencies(repoPath),
@@ -510,12 +1082,40 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
       sourceFile: pythonSource,
     },
     { result: await extractGoDependencies(repoPath), ecosystem: "go", sourceFile: "go.mod" },
+    {
+      result: await extractDotnetDependencies(
+        repoPath,
+        (source) => {
+          dotnetSource = source;
+        },
+        options.repositoryRoot,
+        selection,
+        () => {
+          discoveryTruncated = true;
+        }
+      ),
+      ecosystem: "dotnet",
+      sourceFile: dotnetSource,
+    },
+    {
+      result: await extractJavaDependencies(
+        repoPath,
+        (source) => {
+          javaSource = source;
+        },
+        selection
+      ),
+      ecosystem: "java",
+      sourceFile: javaSource,
+    },
   ] as const;
   const contributing = results.filter(({ result }) => result && result.totalCount > 0);
   // Return the original object for single ecosystems, including an empty npm
   // manifest when none of the other extractors finds dependencies.
   if (contributing.length < 2) {
-    return contributing[0]?.result ?? results.find(({ result }) => result)?.result ?? null;
+    return reportTruncation(
+      contributing[0]?.result ?? results.find(({ result }) => result)?.result
+    );
   }
 
   const combined: DependencyAnalysis = {
@@ -530,7 +1130,13 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
   const categoryMap = new Map<string, string[]>();
   for (const { result, ecosystem, sourceFile } of contributing) {
     for (const type of ["runtime", "dev", "peer"] as const) {
-      combined[type].push(...result![type].map((dep) => ({ ...dep, ecosystem, sourceFile })));
+      combined[type].push(
+        ...result![type].map((dep) => ({
+          ...dep,
+          ecosystem,
+          sourceFile: dep.sourceFile ?? sourceFile,
+        }))
+      );
     }
     for (const category of result!.categories) {
       const names = categoryMap.get(category.name) ?? [];
@@ -542,7 +1148,7 @@ export async function extractDependencies(repoPath: string): Promise<DependencyA
   combined.categories = Array.from(categoryMap, ([name, deps]) => ({ name, deps })).sort(
     (a, b) => b.deps.length - a.deps.length
   );
-  return combined;
+  return reportTruncation(combined);
 }
 
 /**

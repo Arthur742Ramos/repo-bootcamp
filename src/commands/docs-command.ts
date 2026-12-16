@@ -3,7 +3,8 @@ import chalk from "chalk";
 import { analyzeDocumentation } from "../docs-analyzer.js";
 import { fixDocumentation } from "../docs-fixer.js";
 import { isLocalPath } from "../repo-resolver.js";
-import { withResolvedRepo } from "./_shared.js";
+import type { RepoProvider } from "../types.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 function reportUnavailableReadme(check?: boolean): number {
   console.error(
@@ -17,7 +18,15 @@ function reportUnavailableReadme(check?: boolean): number {
  */
 export async function runDocsCommand(
   repoUrl: string,
-  opts: { check?: boolean; fix?: boolean; branch?: string; verbose?: boolean }
+  opts: {
+    check?: boolean;
+    fix?: boolean;
+    branch?: string;
+    subdir?: string;
+    auth?: boolean;
+    customHosts?: Record<string, RepoProvider>;
+    verbose?: boolean;
+  }
 ) {
   const local = isLocalPath(repoUrl);
   if (opts.fix && !local) {
@@ -40,7 +49,7 @@ export async function runDocsCommand(
 
   await withResolvedRepo(repoUrl, opts, "Documentation analysis failed", async (repoSource) => {
     console.log(chalk.dim(`Analyzing: ${repoSource.repoInfo.fullName}`));
-    const repoPath = repoSource.path;
+    const { scanRoot: repoPath } = await resolveCommandScanScope(repoSource.path, opts);
     let analysis = await analyzeDocumentation(repoPath);
     if (analysis.readmeUnavailable) return reportUnavailableReadme(opts.check);
 

@@ -70,5 +70,8 @@ export function evidenceUrl(
   if (repoInfo?.provider === "bitbucket") {
     return `${base}#lines-${lineStart}${lineEnd === lineStart ? "" : `:${lineEnd}`}`;
   }
+  if (repoInfo?.provider === "azure-devops") {
+    return `${base}&line=${lineStart}&lineEnd=${lineEnd}&lineStartColumn=1&lineEndColumn=1`;
+  }
   return `${base}#L${lineStart}${lineEnd === lineStart ? "" : `-L${lineEnd}`}`;
 }

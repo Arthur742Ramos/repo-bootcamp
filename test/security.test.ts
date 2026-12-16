@@ -9,6 +9,7 @@ import {
   analyzeSecurityPatterns,
   type SecurityAnalysis,
 } from "../src/security.js";
+import { buildSecuritySarifLog } from "../src/sarif.js";
 import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -525,6 +526,42 @@ describe("analyzeSecurityPatterns", () => {
     expect(result.findings.some((f) => f.title === "Hardcoded password")).toBe(true);
   });
 
+  it("scans all eligible source files when maxSourceFiles is Infinity and flags truncation otherwise", async () => {
+    const repo: Record<string, string> = {};
+    for (let i = 0; i < 55; i++) {
+      const name = `src/mod${String(i).padStart(2, "0")}.ts`;
+      repo[name] =
+        i === 54
+          ? 'export const password = "s3cr3t-p@ssw0rd-value";\n'
+          : `export const v${i} = ${i};\n`;
+    }
+
+    const files = await setupTestRepo(repo);
+
+    const sampled = await analyzeSecurityPatterns(testDir, files);
+    expect(sampled.sourceFilesScanned).toBe(50);
+    expect(sampled.sourceFilesTruncated).toBe(true);
+    expect(sampled.findings.some((f) => f.file === "src/mod54.ts")).toBe(false);
+
+    const exhaustive = await analyzeSecurityPatterns(testDir, files, undefined, {
+      maxSourceFiles: Infinity,
+    });
+    expect(exhaustive.sourceFilesScanned).toBe(55);
+    expect(exhaustive.sourceFilesTruncated).toBeUndefined();
+    expect(exhaustive.findings.some((f) => f.file === "src/mod54.ts")).toBe(true);
+  });
+
+  it("marks the scan incomplete when an oversized source file is skipped", async () => {
+    const files = await setupTestRepo({ "src/large.ts": `// ${"x".repeat(100_001)}\n` });
+    const result = await analyzeSecurityPatterns(testDir, files, undefined, {
+      maxSourceFiles: Infinity,
+    });
+    expect(result.sourceFilesScanned).toBe(0);
+    expect(result.sourceFilesTruncated).toBe(true);
+    const sarif = buildSecuritySarifLog(result, { toolVersion: "1.0.0" });
+    expect(sarif.runs[0].invocations[0].executionSuccessful).toBe(false);
+  });
+
   it("deducts score for security findings", async () => {
     const files = await setupTestRepo({
       "src/bad.ts": 'const password = "hardcoded123";',
@@ -731,5 +768,121 @@ describe("HTTP server awareness", () => {
     const docs = generateSecurityDocs(libraryAnalysis({ servesHttp: undefined }), "app");
     expect(docs).toContain("Add `helmet` middleware");
     expect(docs).toContain("No rate limiting detected");
+  });
+});
+
+describe("buildSecuritySarifLog", () => {
+  const baseAnalysis = (overrides: Partial<SecurityAnalysis> = {}): SecurityAnalysis => ({
+    score: 80,
+    authPatterns: [],
+    securityDeps: [],
+    findings: [],
+    secretsHandling: {
+      envFiles: [],
+      configFiles: [],
+      gitignoreSecrets: true,
+      hasEnvExample: true,
+    },
+    headers: { hasHelmet: true, hasCors: true, hasCSP: true },
+    hasRateLimiting: true,
+    hasInputValidation: true,
+    hasSqlInjectionPrevention: true,
+    sourceFilesScanned: 5,
+    ...overrides,
+  });
+
+  it("percent-encodes URI path segments while preserving slash separators and subdir", () => {
+    const analysis = baseAnalysis({
+      findings: [
+        {
+          category: "Secrets",
+          title: "Hardcoded password",
+          description: "Hardcoded credential.",
+          severity: "high",
+          file: "src/a#b.ts",
+          line: 4,
+        },
+        {
+          category: "XSS",
+          title: "Unsafe HTML",
+          description: "Unescaped HTML.",
+          severity: "medium",
+          file: "src\\[id]\\my file?.ts",
+          line: 12,
+        },
+      ],
+    });
+
+    const withSubdir = buildSecuritySarifLog(analysis, {
+      toolVersion: "1.0.0",
+      subdir: "packages/my app#1/",
+    });
+    const uris = withSubdir.runs[0].results.map(
+      (r) => r.locations?.[0].physicalLocation.artifactLocation.uri
+    );
+    expect(uris).toEqual([
+      "packages/my%20app%231/src/a%23b.ts",
+      "packages/my%20app%231/src/%5Bid%5D/my%20file%3F.ts",
+    ]);
+
+    const parsed = new URL(uris[0]!, "file:///repo/");
+    expect(parsed.hash).toBe("");
+    expect(parsed.search).toBe("");
+    expect(decodeURIComponent(parsed.pathname)).toBe("/repo/packages/my app#1/src/a#b.ts");
+
+    const withoutSubdir = buildSecuritySarifLog(
+      baseAnalysis({
+        findings: [
+          {
+            category: "Secrets",
+            title: "Hardcoded password",
+            description: "Hardcoded credential.",
+            severity: "high",
+            file: "./src/100%safe.ts",
+          },
+        ],
+      }),
+      { toolVersion: "1.0.0" }
+    );
+    expect(
+      withoutSubdir.runs[0].results[0].locations?.[0].physicalLocation.artifactLocation.uri
+    ).toBe("src/100%25safe.ts");
+  });
+
+  it("marks SARIF invocations unsuccessful when file walk or source scan is truncated", () => {
+    const complete = buildSecuritySarifLog(baseAnalysis(), { toolVersion: "1.0.0" });
+    expect(complete.runs[0].invocations).toEqual([{ executionSuccessful: true }]);
+
+    const walkTruncated = buildSecuritySarifLog(baseAnalysis(), {
+      toolVersion: "1.0.0",
+      scanTruncated: true,
+    });
+    expect(walkTruncated.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(walkTruncated.runs[0].invocations[0].toolExecutionNotifications).toEqual([
+      expect.objectContaining({
+        level: "error",
+        message: { text: expect.stringContaining("--max-files") },
+      }),
+    ]);
+
+    const unreadableDirectory = buildSecuritySarifLog(baseAnalysis(), {
+      toolVersion: "1.0.0",
+      scanWalkIncomplete: true,
+    });
+    expect(unreadableDirectory.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(
+      unreadableDirectory.runs[0].invocations[0].toolExecutionNotifications?.[0].message.text
+    ).toContain("unreadable directories");
+
+    const sourceTruncated = buildSecuritySarifLog(baseAnalysis({ sourceFilesTruncated: true }), {
+      toolVersion: "1.0.0",
+    });
+    expect(sourceTruncated.runs[0].invocations[0].executionSuccessful).toBe(false);
+    expect(sourceTruncated.runs[0].invocations[0].toolExecutionNotifications).toEqual([
+      expect.objectContaining({
+        level: "error",
+        message: { text: expect.stringContaining("eligible source files") },
+      }),
+    ]);
   });
 });

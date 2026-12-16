@@ -38,9 +38,10 @@ describe("scan baseline CLI", () => {
   it("emits comparable metadata and a clean unchanged JSON comparison", async () => {
     const { repo, baseline, report } = await setup();
     expect(report.metadata).toEqual({
-      schemaVersion: 1,
+      schemaVersion: 2,
       analyzerVersion: pkg.version,
       maxFiles: 500,
+      scope: { exclude: [] },
     });
     const result = await runCli([
       "scan",

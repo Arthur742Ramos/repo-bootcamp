@@ -90,6 +90,14 @@
       "types": "./dist/tasks.d.ts",
       "import": "./dist/tasks.js"
     },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js"
+    },
+    "./sarif": {
+      "types": "./dist/sarif.d.ts",
+      "import": "./dist/sarif.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
@@ -124,7 +132,8 @@
     "url": "https://github.com/Arthur742Ramos/repo-bootcamp/issues"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && npm run copy:data",
+    "build": "tsc -p tsconfig.build.json && npm run copy:data && npm run build:web-client",
+    "build:web-client": "node ./scripts/build-web-client.mjs",
     "copy:data": "node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/data','dist/data',{ recursive: true, force: true });\"",
     "verify:cli": "node ./scripts/check-cli-entry.mjs",
     "verify:packaging": "node ./scripts/check-packaging.mjs",
@@ -136,7 +145,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint \"src/**/*.{ts,tsx}\" --max-warnings=0",
-    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.web-client.json --noEmit",
     "typecheck:tests": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run test:e2e:cli && npm run test:e2e:web",

@@ -208,7 +208,7 @@ describe("actual tooling-only pyproject fallback exports", () => {
         projection?: string,
         generationOptions = entry.generationOptions
       ) => projectedCacheFilename({ ...entry, generationOptions }, phase, projection);
-      const current = filename("deps", "|projection=mixed-ecosystems-v12-contained-metadata");
+      const current = filename("deps", "|projection=mixed-ecosystems-v13-dotnet-java");
       const v10 = filename("deps", "|projection=mixed-ecosystems-v10-root-local-references");
       expect(deps!.file).toBe(current);
       expect(entry.value).toEqual({

@@ -12,7 +12,7 @@ const dependency = z.object({
   version: z.string(),
   type: z.enum(["runtime", "dev", "peer", "optional"]),
   description: z.string().optional(),
-  ecosystem: z.enum(["node", "rust", "python", "go"]).optional(),
+  ecosystem: z.enum(["node", "rust", "python", "go", "dotnet", "java"]).optional(),
   sourceFile: z.string().optional(),
 });
 const deps: z.ZodType<DependencyAnalysis | null> = z
@@ -68,6 +68,7 @@ const security: z.ZodType<SecurityAnalysis> = z.object({
   hasInputValidation: z.boolean(),
   hasSqlInjectionPrevention: z.boolean(),
   sourceFilesScanned: z.number().int().nonnegative().optional(),
+  sourceFilesTruncated: z.boolean().optional(),
 });
 const impact: z.ZodType<ChangeImpact[]> = z.array(
   z.object({

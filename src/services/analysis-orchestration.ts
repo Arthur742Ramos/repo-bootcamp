@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import { analyzeRepo, resolveAnalysisInputs, type AnalysisStats } from "../agent.js";
+import { generateAgentInstructions } from "../agent-instructions.js";
+import { buildDeterministicRepoFacts } from "../deterministic-facts.js";
 import { checkFactPaths } from "../fact-paths.js";
 import { runParallelAnalysis } from "../analysis.js";
 import { readCache, writeCache, type CacheGenerationOptions } from "../cache.js";
@@ -94,6 +96,30 @@ function fingerprintScan(scanResult: ScanResult): string {
   return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
 }
 
+export function createFactsCacheGenerationOptions(
+  repoPath: string,
+  scanResult: ScanResult,
+  options: BootcampOptions,
+  styleConfig: StyleConfig,
+  resolvedInputs: ReturnType<typeof resolveAnalysisInputs> = resolveAnalysisInputs(
+    repoPath,
+    options,
+    styleConfig
+  )
+): CacheGenerationOptions {
+  return {
+    focus: options.focus,
+    style: resolvedInputs.styleConfig.name,
+    model: options.model,
+    audience: options.audience,
+    maxFiles: options.maxFiles,
+    subdir: options.subdir,
+    exclude: options.exclude,
+    scanFingerprint: fingerprintScan(scanResult),
+    analysisFingerprint: `${resolvedInputs.fingerprint}:source-excerpts-v1`,
+  };
+}
+
 /**
  * Remove repository paths the model named that the checkout does not contain,
  * lowering confidence when any were invented. Runs on fresh and cached facts so
@@ -132,6 +158,31 @@ export async function orchestrateAnalysis({
   progress,
   analysisStart,
 }: OrchestrateAnalysisParams): Promise<OrchestratedAnalysisResult> {
+  if (options.noAi) {
+    const deterministicFacts = buildDeterministicRepoFacts(repoInfo, scanResult);
+    const checked = withDetectedCommands(
+      await withCheckedPaths(deterministicFacts, repoPath, scanResult),
+      scanResult
+    );
+    const endTime = Date.now();
+    progress.succeed("Analysis complete (deterministic --no-ai)");
+    const deterministicStats: AnalysisStats = {
+      model: "deterministic",
+      toolCalls: [],
+      totalEvents: 0,
+      responseLength: 0,
+      startTime: analysisStart,
+      endTime,
+    };
+    return {
+      facts: checked,
+      analysisStats: deterministicStats,
+      durationMs: endTime - analysisStart,
+      toolCalls: 0,
+      model: "deterministic",
+    };
+  }
+
   // The LLM "facts" phase is by far the most expensive step (a Copilot call
   // against a ~10-minute budget). Cache it by repo + commit + generation
   // options so a same-commit re-run - e.g. changing --format, adding
@@ -139,18 +190,13 @@ export async function orchestrateAnalysis({
   // instead of re-paying the model. A cache key needs a commit SHA; local
   // --no-clone runs without one simply skip the cache.
   const resolvedInputs = resolveAnalysisInputs(repoPath, options, styleConfig);
-  const generationOptions: CacheGenerationOptions = {
-    focus: options.focus,
-    style: resolvedInputs.styleConfig.name,
-    model: options.model,
-    audience: options.audience,
-    maxFiles: options.maxFiles,
-    subdir: options.subdir,
-    exclude: options.exclude,
-    scanFingerprint: fingerprintScan(scanResult),
-    // Older facts were generated without requests for source excerpts.
-    analysisFingerprint: `${resolvedInputs.fingerprint}:source-excerpts-v1`,
-  };
+  const generationOptions = createFactsCacheGenerationOptions(
+    repoPath,
+    scanResult,
+    options,
+    styleConfig,
+    resolvedInputs
+  );
   const cacheEligible = !options.noCache && Boolean(repoInfo.commitSha);
 
   if (cacheEligible) {
@@ -283,7 +329,8 @@ export async function prepareOutputDocuments({
         exclude: options.exclude,
         scanFingerprint: fingerprintScan(scanResult),
       },
-    }
+    },
+    repositoryRoot
   );
 
   let diffSummary: DiffSummary | null = null;
@@ -389,6 +436,31 @@ export async function prepareOutputDocuments({
     documents.push({
       name: "DIFF.md",
       content: generateDiffDocs(diffSummary, repoInfo.repo),
+    });
+  }
+
+  if (options.agentInstructions === "agents" || options.agentInstructions === "both") {
+    documents.push({
+      name: "AGENTS.md",
+      content: generateAgentInstructions(
+        finalFacts,
+        "agents",
+        scanResult,
+        repoInfo,
+        options.subdir
+      ),
+    });
+  }
+  if (options.agentInstructions === "copilot" || options.agentInstructions === "both") {
+    documents.push({
+      name: "copilot-instructions.md",
+      content: generateAgentInstructions(
+        finalFacts,
+        "copilot",
+        scanResult,
+        repoInfo,
+        options.subdir
+      ),
     });
   }
 

@@ -5,6 +5,11 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    ignore:
+      # @typescript-eslint/eslint-plugin 8.x declares peer typescript <6.1.0;
+      # holding major 7 avoids broken ERESOLVE lockfile updates (see #302).
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       dev-dependencies:
         dependency-type: "development"

@@ -23,6 +23,8 @@ import { resolve } from "path";
 import { pathToFileURL } from "url";
 
 import { clearCache, getCacheDir, pruneCache } from "./cache.js";
+import { parseAgentInstructionsTarget } from "./agent-instructions.js";
+import { parseHostProviderSpecs } from "./ingest.js";
 import { runAskCommand } from "./commands/ask-command.js";
 import { runCacheList } from "./commands/cache-list.js";
 import { runCompletionCommand } from "./commands/completion-command.js";
@@ -50,6 +52,7 @@ import { resolveOutputFormat } from "./services/config-resolution.js";
 import type { OutputFormat } from "./formatter.js";
 import type { BootcampOptions, StylePack } from "./types.js";
 import { startServer } from "./web/server.js";
+import { startMcpServer } from "./mcp.js";
 import { getFlagValue, hasFlag } from "./utils.js";
 import pkg from "../package.json" with { type: "json" };
 
@@ -57,6 +60,10 @@ const VERSION = pkg.version;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const program = new Command();
+const accumulateHostProvider = (value: string, previous: string[] = []): string[] => [
+  ...previous,
+  value,
+];
 
 interface MainActionOptions {
   [key: string]: unknown;
@@ -91,6 +98,10 @@ interface MainActionOptions {
   repoPrompts?: string;
   exclude?: string[];
   subdir?: string;
+  auth?: boolean;
+  hostProvider?: string[];
+  noAi?: boolean;
+  agentInstructions?: string | boolean;
 }
 
 interface AskActionOptions {
@@ -98,6 +109,8 @@ interface AskActionOptions {
   branch?: string;
   clone?: boolean;
   noClone?: boolean;
+  auth?: boolean;
+  hostProvider?: string[];
   model?: string;
   verbose?: boolean;
   question?: string;
@@ -116,6 +129,7 @@ interface PublishActionOptions {
   [key: string]: unknown;
   apply?: boolean;
   createPr?: boolean;
+  dest?: string;
   branch?: string;
   base?: string;
   title?: string;
@@ -126,6 +140,10 @@ interface PublishActionOptions {
 interface DepsActionOptions {
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   json?: boolean;
   diagram?: boolean;
   keepTemp?: boolean;
@@ -135,6 +153,10 @@ interface DepsActionOptions {
 interface RadarActionOptions {
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   check?: boolean;
   maxRisk?: number;
   json?: boolean;
@@ -146,6 +168,10 @@ interface RadarActionOptions {
 interface ImpactActionOptions {
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   json?: boolean;
   top?: number;
   maxFiles?: number;
@@ -156,6 +182,10 @@ interface ImpactActionOptions {
 interface CouplingActionOptions {
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   json?: boolean;
   top?: number;
   maxFiles?: number;
@@ -166,6 +196,10 @@ interface CouplingActionOptions {
 interface CyclesActionOptions {
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   json?: boolean;
   check?: boolean;
   maxCycles?: number;
@@ -178,6 +212,8 @@ interface PreflightActionOptions {
   [key: string]: unknown;
   branch?: string;
   subdir?: string;
+  auth?: boolean;
+  hostProvider?: string[];
   check?: boolean;
   json?: boolean;
   keepTemp?: boolean;
@@ -187,6 +223,10 @@ interface PreflightActionOptions {
 interface OwnersActionOptions {
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   json?: boolean;
   maxFiles?: number;
   keepTemp?: boolean;
@@ -197,6 +237,8 @@ interface TasksActionOptions {
   [key: string]: unknown;
   branch?: string;
   subdir?: string;
+  auth?: boolean;
+  hostProvider?: string[];
   json?: boolean;
   category?: string;
   session?: boolean;
@@ -210,6 +252,7 @@ interface WebActionOptions {
   [key: string]: unknown;
   port?: string;
   host?: string;
+  reuseCheckout?: boolean;
 }
 
 interface DocsActionOptions {
@@ -217,6 +260,9 @@ interface DocsActionOptions {
   check?: boolean;
   fix?: boolean;
   branch?: string;
+  subdir?: string;
+  auth?: boolean;
+  hostProvider?: string[];
   verbose?: boolean;
 }
 
@@ -240,9 +286,14 @@ interface ScanActionOptions {
   checkReadiness?: boolean;
   [key: string]: unknown;
   branch?: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  hostProvider?: string[];
   check?: boolean;
   minScore?: number;
   json?: boolean;
+  format?: "text" | "json" | "sarif";
   maxFiles?: number;
   keepTemp?: boolean;
   verbose?: boolean;
@@ -298,6 +349,59 @@ function getReportMaxFiles(options: { maxFiles?: number }): number {
   return options.maxFiles ?? rootLimit ?? 500;
 }
 
+function getReportSubdir(options: { subdir?: string }): string | undefined {
+  const rootSubdir =
+    program.getOptionValueSource("subdir") === "cli"
+      ? program.opts<MainActionOptions>().subdir
+      : undefined;
+  return options.subdir ?? rootSubdir;
+}
+
+function getReportExclude(options: { exclude?: string[] }): string[] | undefined {
+  const rootExclude =
+    program.getOptionValueSource("exclude") === "cli"
+      ? program.opts<MainActionOptions>().exclude
+      : undefined;
+  return options.exclude ?? rootExclude;
+}
+
+function getReportFormat(options: { format?: string }): "text" | "json" | "sarif" | undefined {
+  const rootFormat =
+    program.getOptionValueSource("format") === "cli"
+      ? program.opts<MainActionOptions>().format
+      : undefined;
+  return (options.format ?? rootFormat) as "text" | "json" | "sarif" | undefined;
+}
+
+function getReportAuth(options: { auth?: boolean }): boolean {
+  const rootAuth =
+    program.getOptionValueSource("auth") === "cli"
+      ? program.opts<MainActionOptions>().auth
+      : undefined;
+  return Boolean(options.auth ?? rootAuth);
+}
+
+function getReportCustomHosts(options: {
+  hostProvider?: string[];
+}): Record<string, import("./types.js").RepoProvider> | undefined {
+  const rootSpecs =
+    program.getOptionValueSource("hostProvider") === "cli"
+      ? program.opts<MainActionOptions>().hostProvider
+      : undefined;
+  const specs =
+    rootSpecs && options.hostProvider && options.hostProvider !== rootSpecs
+      ? [...rootSpecs, ...options.hostProvider]
+      : (options.hostProvider ?? rootSpecs);
+  if (!specs || specs.length === 0) return undefined;
+  try {
+    return parseHostProviderSpecs(specs);
+  } catch (error: unknown) {
+    console.error(chalk.red((error as Error).message));
+    process.exit(1);
+    return undefined;
+  }
+}
+
 function hasCliFlag(flags: string[]): boolean {
   return hasFlag(process.argv.slice(2), flags);
 }
@@ -316,9 +420,14 @@ interface ScanRunnerOptions {
   maxRegression?: number;
   checkReadiness?: boolean;
   branch: string;
+  subdir?: string;
+  exclude?: string[];
+  auth?: boolean;
+  customHosts?: Record<string, import("./types.js").RepoProvider>;
   check: boolean;
   minScore: number;
   json: boolean;
+  format?: "text" | "json" | "sarif";
   maxFiles: number;
   keepTemp: boolean;
   verbose: boolean;
@@ -344,6 +453,15 @@ function registerScanCommand(config: {
     .command(`${config.name} <repo-url>`)
     .description(config.description)
     .option("-b, --branch <branch>", "Branch to analyze", "")
+    .option("--subdir <path>", "Restrict analysis to a sub-path of the repository")
+    .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
+    .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+    .option(
+      "--host-provider <spec>",
+      "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+      accumulateHostProvider,
+      []
+    )
     .option("--check", config.checkHelp)
     .option(
       "--min-score <score>",
@@ -371,11 +489,22 @@ function registerScanCommand(config: {
       const opts = getActionOptions<ScanActionOptions>(rawOpts as Command | ScanActionOptions);
       // `-b/--branch` can be captured by the root command; keep its existing fallback.
       const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
+      const subdir = getReportSubdir(opts);
+      const exclude = getReportExclude(opts);
+      const auth = getReportAuth(opts);
+      const customHosts = getReportCustomHosts(opts);
+      const format =
+        config.name === "security" || config.name === "scan" ? getReportFormat(opts) : undefined;
       await config.run(repoUrl, {
         branch,
+        ...(subdir ? { subdir } : {}),
+        ...(exclude ? { exclude } : {}),
+        ...(auth ? { auth: true } : {}),
+        ...(customHosts ? { customHosts } : {}),
         check: opts.check || false,
         minScore: opts.minScore ?? 70,
         json: opts.json || false,
+        ...(format ? { format } : {}),
         maxFiles: getReportMaxFiles(opts),
         keepTemp: opts.keepTemp || false,
         verbose: opts.verbose || false,
@@ -388,6 +517,12 @@ function registerScanCommand(config: {
         }),
       });
     });
+  if (config.name === "security" || config.name === "scan") {
+    command.option(
+      "--format <format>",
+      "Output format: text, json, or sarif (SARIF 2.1.0 for GitHub Code Scanning)"
+    );
+  }
   if (config.name === "scan") {
     command
       .option(
@@ -442,6 +577,11 @@ program
     "svg"
   )
   .option("--fast", "Fast mode: inline key files, skip tools, much faster (~15-30s)")
+  .option("--no-ai", "Offline deterministic mode: build the onboarding kit without calling an LLM")
+  .option(
+    "--agent-instructions [target]",
+    "Also emit coding-agent context docs: agents (AGENTS.md), copilot (copilot-instructions.md), or both"
+  )
   .option(
     "--repo-prompts <path>",
     "Path to custom prompts file (default: .bootcamp-prompts.md in target repo)"
@@ -455,6 +595,13 @@ program
   .option(
     "--subdir <path>",
     "Restrict analysis to a sub-path of the repository (e.g. a monorepo package)"
+  )
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
   )
   .option("-w, --watch", "Watch mode: re-run analysis when target repo gets new commits")
   .option(
@@ -488,6 +635,7 @@ program
       jsonOnly: opts.jsonOnly || false,
       stats: opts.stats || false,
       fast: opts.fast || false,
+      noAi: isNegativeOptionEnabled(opts, "noAi", "ai"),
       interactive: opts.interactive || false,
       transcript: opts.transcript || false,
       compare: opts.compare,
@@ -506,6 +654,8 @@ program
       repoPrompts: opts.repoPrompts,
       exclude: opts.exclude,
       subdir: opts.subdir,
+      ...(opts.auth ? { auth: true } : {}),
+      ...(opts.hostProvider ? { customHosts: getReportCustomHosts(opts) } : {}),
       optionSource: {
         focus: getOptionSource(command, "focus"),
         audience: getOptionSource(command, "audience"),
@@ -517,6 +667,11 @@ program
 
     if (options.quiet && options.verbose) {
       console.error(chalk.red("--quiet and --verbose are mutually exclusive."));
+      process.exit(1);
+    }
+
+    if (options.noAi && options.interactive) {
+      console.error(chalk.red("--no-ai cannot be used with --interactive."));
       process.exit(1);
     }
 
@@ -539,6 +694,9 @@ program
 
     try {
       options.format = resolveOutputFormat(options.format);
+      if (getOptionSource(command, "agentInstructions") === "cli") {
+        options.agentInstructions = parseAgentInstructionsTarget(opts.agentInstructions);
+      }
     } catch (error: unknown) {
       console.error(chalk.red((error as Error).message));
       process.exit(1);
@@ -554,6 +712,13 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze")
   .option("--no-clone", "Use a local directory path instead of cloning")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
   .option(
     "-q, --question <text>",
@@ -562,10 +727,13 @@ program
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, question: string | undefined, _rawOpts, command: Command) => {
     const opts = command.optsWithGlobals() as AskActionOptions;
+    const customHosts = getReportCustomHosts(opts);
     await runAskCommand(repoUrl, {
       branch: opts.branch,
       model: opts.model,
       noClone: isNegativeOptionEnabled(opts, "noClone", "clone"),
+      ...(opts.auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       verbose: opts.verbose,
       // Positional wins over the -q/--question flag when both are given.
       question: question ?? opts.question,
@@ -599,6 +767,7 @@ program
   .description("Preview or publish a generated onboarding kit into a local checkout")
   .option("--apply", "Copy generated files and commit them on a new branch")
   .option("--create-pr", "Push the branch and open a GitHub pull request (implies --apply)")
+  .option("--dest <dir>", "Relative subdirectory in the repository to write files into")
   .option("--branch <branch>", "Branch name to create")
   .option("--base <branch>", "Base branch for the pull request")
   .option("--title <title>", "Commit and pull-request title")
@@ -609,6 +778,7 @@ program
     await runPublishCommand(repoPath, kitDir, {
       apply: opts.apply || false,
       createPr: opts.createPr || false,
+      ...(opts.dest ? { dest: opts.dest } : {}),
       branch: opts.branch || getCliFlagValue(["--branch"]),
       base: opts.base,
       title: opts.title,
@@ -626,9 +796,32 @@ program
     "--host <addr>",
     "Address to bind (default: 127.0.0.1; use 0.0.0.0 to expose on your network)"
   )
+  .option(
+    "--reuse-checkout",
+    "Reuse one temporary checkout across follow-up questions per job instead of re-cloning on each question"
+  )
   .action((rawOpts) => {
     const opts = getActionOptions<WebActionOptions>(rawOpts as Command | WebActionOptions);
-    startServer(parseInt(opts.port || "3000", 10), opts.host);
+    const port = parseInt(opts.port || "3000", 10);
+    if (opts.reuseCheckout) {
+      startServer(port, opts.host, { reuseAskCheckout: true });
+    } else {
+      startServer(port, opts.host);
+    }
+  });
+
+program
+  .command("mcp")
+  .description(
+    "Start a local stdio MCP server exposing deterministic repository onboarding tools to coding agents"
+  )
+  .option(
+    "--repo <dir>",
+    "Default local repository root (also restricts tool path arguments to this directory)"
+  )
+  .action(async (rawOpts) => {
+    const opts = getActionOptions<{ repo?: string }>(rawOpts as Command | { repo?: string });
+    await startMcpServer({ ...(opts.repo ? { defaultRepo: opts.repo } : {}) });
   });
 
 program
@@ -637,13 +830,26 @@ program
   .option("--check", "Exit with code 1 if docs are stale (for CI)")
   .option("--fix", "Auto-fix stale documentation sections in a local checkout")
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Inspect documentation only in this repository directory")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, _rawOpts, command: Command) => {
     const opts = command.optsWithGlobals() as DocsActionOptions;
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runDocsCommand(repoUrl, {
       check: opts.check,
       fix: opts.fix,
       branch: opts.branch,
+      ...(opts.subdir ? { subdir: opts.subdir } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       verbose: opts.verbose ?? false,
     });
   });
@@ -696,20 +902,40 @@ registerScanCommand({
 program
   .command("deps <repo-url>")
   .description(
-    "Report a repository's dependencies grouped by category and ecosystem (npm, Cargo, pip/Poetry, Go) without invoking the LLM (supports local paths)"
+    "Report a repository's dependencies grouped by category and ecosystem (npm, Cargo, pip/Poetry, Go, .NET, Maven/Gradle) without invoking the LLM (supports local paths)"
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Inspect dependencies only in this repository directory")
+  .option(
+    "--exclude <globs...>",
+    "Extra glob patterns to skip when discovering nested dependency manifests (repeatable)"
+  )
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the dependency analysis as JSON for machine consumption")
   .option("--diagram", "Print the Mermaid dependency graph instead of the human-readable report")
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<DepsActionOptions>(rawOpts as Command | DepsActionOptions);
+    const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     // `-b/--branch` collides with the root command's option, which can capture
     // it before the subcommand does — fall back to the raw argv (same approach
     // as the scan-based report commands).
     await runDepsCommand(repoUrl, {
       branch: opts.branch || getCliFlagValue(["--branch", "-b"]) || "",
+      ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       json: opts.json || false,
       diagram: opts.diagram || false,
       keepTemp: opts.keepTemp || hasCliFlag(["--keep-temp"]),
@@ -723,6 +949,15 @@ program
     "Map a repository's tech stack onto a modern/stable/legacy/risky radar and score its onboarding risk (supports local paths)"
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Restrict analysis to a sub-path of the repository")
+  .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option(
     "--check",
     "Exit with code 1 if the scan is partial or the onboarding-risk score exceeds --max-risk (for CI)"
@@ -747,8 +982,16 @@ program
     const opts = getActionOptions<RadarActionOptions>(rawOpts as Command | RadarActionOptions);
     // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
+    const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runRadarCommand(repoUrl, {
       branch,
+      ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       check: opts.check || false,
       maxRisk: opts.maxRisk,
       json: opts.json || false,
@@ -764,6 +1007,15 @@ program
     'Map change impact ("blast radius") from the import graph: the files, tests, and docs a change would affect (supports local paths)'
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Restrict analysis to a sub-path of the repository")
+  .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the impact analysis as JSON for machine consumption")
   .option(
     "--top <number>",
@@ -778,8 +1030,16 @@ program
     const opts = getActionOptions<ImpactActionOptions>(rawOpts as Command | ImpactActionOptions);
     // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
+    const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runImpactCommand(repoUrl, file, {
       branch,
+      ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       json: opts.json || false,
       top: opts.top,
       maxFiles: getReportMaxFiles(opts),
@@ -794,6 +1054,15 @@ program
     "Rank modules by import coupling: the load-bearing core (most depended-upon), orchestrator hubs, and possibly-orphaned modules (supports local paths)"
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Restrict analysis to a sub-path of the repository")
+  .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the coupling map as JSON for machine consumption")
   .option("--top <number>", "How many entries to show per section", parsePositiveCount, 12)
   .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
@@ -805,8 +1074,16 @@ program
     );
     // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
+    const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runCouplingCommand(repoUrl, {
       branch,
+      ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       json: opts.json || false,
       top: opts.top,
       maxFiles: getReportMaxFiles(opts),
@@ -821,6 +1098,15 @@ program
     "Detect circular import dependencies (strongly-connected import groups) in the codebase (supports local paths)"
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Restrict analysis to a sub-path of the repository")
+  .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the cycle report as JSON for machine consumption")
   .option(
     "--check",
@@ -845,8 +1131,16 @@ program
     const opts = getActionOptions<CyclesActionOptions>(rawOpts as Command | CyclesActionOptions);
     // `-b/--branch` can be captured by the root command; keep its existing fallback.
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
+    const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runCyclesCommand(repoUrl, {
       branch,
+      ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       json: opts.json || false,
       check: opts.check || false,
       maxCycles: opts.maxCycles,
@@ -862,6 +1156,15 @@ program
     'Answer "who do I ask?": parse CODEOWNERS, map owners to each top-level area, and list maintainers + top committers (supports local paths)'
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
+  .option("--subdir <path>", "Restrict analysis to a sub-path of the repository")
+  .option("--exclude <globs...>", "Extra glob patterns to skip during the file scan (repeatable)")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the ownership map as JSON for machine consumption")
   .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
@@ -869,8 +1172,16 @@ program
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<OwnersActionOptions>(rawOpts as Command | OwnersActionOptions);
     const branch = opts.branch || getCliFlagValue(["--branch", "-b"]) || "";
+    const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runOwnersCommand(repoUrl, {
       branch,
+      ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       json: opts.json || false,
       maxFiles: getReportMaxFiles(opts),
       keepTemp: opts.keepTemp || false,
@@ -885,6 +1196,13 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--subdir <path>", "Discover tasks in a repository directory")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the discovered tasks as JSON for machine consumption")
   .option(
     "-c, --category <category>",
@@ -899,9 +1217,13 @@ program
     // Commander owns repeated-option precedence and distinguishes required
     // values from flags, including options captured by the parent command.
     const opts = command.optsWithGlobals() as TasksActionOptions;
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runTasksCommand(repoUrl, {
       branch: opts.branch ?? "",
       subdir: opts.subdir,
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       json: opts.json ?? false,
       category: opts.category,
       session: opts.session ?? false,
@@ -937,6 +1259,13 @@ program
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--check", "Exit with code 1 if any declared tool is missing or mismatched (for CI)")
   .option("--subdir <path>", "Inspect toolchain declarations only in this repository directory")
+  .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
+  .option(
+    "--host-provider <spec>",
+    "Map a self-hosted Git host to a provider, e.g. git.example.com=github (repeatable)",
+    accumulateHostProvider,
+    []
+  )
   .option("--json", "Output the preflight report as JSON for machine consumption")
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
@@ -944,9 +1273,13 @@ program
     const opts = getActionOptions<PreflightActionOptions>(
       rawOpts as Command | PreflightActionOptions
     );
+    const auth = getReportAuth(opts);
+    const customHosts = getReportCustomHosts(opts);
     await runPreflightCommand(repoUrl, {
       subdir: opts.subdir ?? program.opts<MainActionOptions>().subdir,
       branch: opts.branch || getCliFlagValue(["--branch", "-b"]) || "",
+      ...(auth ? { auth: true } : {}),
+      ...(customHosts ? { customHosts } : {}),
       check: opts.check || false,
       json: opts.json || false,
       keepTemp: opts.keepTemp || hasCliFlag(["--keep-temp"]),

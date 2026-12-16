@@ -1,6 +1,8 @@
 import chalk from "chalk";
+import pkg from "../../package.json" with { type: "json" };
 import { readContainedFile } from "../fs-safe.js";
 
+import { buildSecuritySarifLog } from "../sarif.js";
 import {
   analyzeSecurityPatterns,
   getSecurityGrade,
@@ -9,13 +11,26 @@ import {
 } from "../security.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+
+/** Output formats accepted by `bootcamp security`. */
+export type SecurityOutputFormat = "text" | "json" | "sarif";
 
 /** Options accepted by the `bootcamp security` command. */
 export interface SecurityCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, import("../types.js").RepoProvider>;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
+  /** Output format: text (default), json, or sarif (SARIF 2.1.0). */
+  format?: SecurityOutputFormat;
   /** Exit non-zero on a partial scan or when the security score is below `minScore`. */
   check?: boolean;
   /** Minimum passing score for `--check` (0-100). Defaults to 70. */
@@ -133,55 +148,101 @@ export async function runSecurityCommand(
   opts: SecurityCommandOptions
 ): Promise<void> {
   const minScore = finiteOr(opts.minScore, 70);
+  const format: SecurityOutputFormat = opts.format ?? (opts.json ? "json" : "text");
+  if (format !== "text" && format !== "json" && format !== "sarif") {
+    console.error(chalk.red(`Invalid format: ${String(format)}. Use: text, json, or sarif.`));
+    process.exit(1);
+    return;
+  }
+  const machineOutput = format === "json" || format === "sarif";
 
-  await withResolvedRepo(repoUrl, opts, "Security analysis failed", async (repoSource) => {
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
-    const scanTruncated = scan.scanTruncated === true;
-    const packageJson = await readContainedFile(repoSource.path, "package.json")
-      .then((content) => JSON.parse(content) as Record<string, unknown>)
-      .catch(() => undefined);
-    const analysis = await analyzeSecurityPatterns(repoSource.path, scan.files, packageJson);
-    const filesScanned = scan.files.length;
+  await withResolvedRepo(
+    repoUrl,
+    { ...opts, json: machineOutput },
+    "Security analysis failed",
+    async (repoSource) => {
+      const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+      const { scanRoot, subdir, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
+      const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
+        probeTruncation: true,
+        ...scanOpts,
+      });
+      const scanTruncated = scan.scanTruncated === true;
+      const scanWalkIncomplete = scan.scanWalkIncomplete === true;
+      const packageJson = await readContainedFile(scanRoot, "package.json")
+        .then((content) => JSON.parse(content) as Record<string, unknown>)
+        .catch(() => undefined);
+      const analysis =
+        format === "sarif"
+          ? await analyzeSecurityPatterns(scanRoot, scan.files, packageJson, {
+              maxSourceFiles: Infinity,
+            })
+          : await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
+      const filesScanned = scan.files.length;
 
-    if (opts.json) {
-      console.log(
-        JSON.stringify(
-          {
-            repo: repoSource.repoInfo.fullName,
-            filesScanned,
-            scanTruncated,
-            grade: getSecurityGrade(analysis.score, analysis.sourceFilesScanned),
-            ...analysis,
-          },
-          null,
-          2
-        )
-      );
-    } else {
-      if (scanTruncated) {
+      if (format === "sarif") {
+        const sarif = buildSecuritySarifLog(analysis, {
+          toolVersion: pkg.version,
+          ...(subdir ? { subdir } : {}),
+          scanTruncated,
+          scanWalkIncomplete,
+        });
+        console.log(JSON.stringify(sarif, null, 2));
+        if (scanTruncated || scanWalkIncomplete || analysis.sourceFilesTruncated) {
+          console.error(
+            chalk.red(
+              "SARIF export is incomplete because not all eligible files were scanned. Increase --max-files for a complete report."
+            )
+          );
+          return 1;
+        }
+      } else if (format === "json") {
         console.log(
-          chalk.yellow(
-            `Partial report: --max-files ${maxFiles} was exceeded. The score is provisional; increase --max-files for a complete check.`
+          JSON.stringify(
+            {
+              repo: repoSource.repoInfo.fullName,
+              filesScanned,
+              scanTruncated,
+              scanWalkIncomplete,
+              grade: getSecurityGrade(analysis.score, analysis.sourceFilesScanned),
+              ...analysis,
+            },
+            null,
+            2
           )
         );
+      } else {
+        if (scanTruncated) {
+          console.log(
+            chalk.yellow(
+              `Partial report: --max-files ${maxFiles} was exceeded. The score is provisional; increase --max-files for a complete check.`
+            )
+          );
+        }
+        if (scanWalkIncomplete) {
+          console.log(
+            chalk.yellow(
+              "Partial report: some directories or files could not be read. The score is provisional; fix their permissions for a complete check."
+            )
+          );
+        }
+        printReport(analysis, repoSource.repoInfo.fullName, filesScanned);
       }
-      printReport(analysis, repoSource.repoInfo.fullName, filesScanned);
-    }
 
-    if (opts.check && scanTruncated) return 1;
+      if (opts.check && (scanTruncated || scanWalkIncomplete)) return 1;
 
-    if (opts.check && analysis.score < minScore) {
-      if (!opts.json) {
-        console.error(
-          chalk.red(
-            `❌ Security score ${analysis.score}/100 is below the required minimum of ${minScore}.`
-          )
-        );
+      if (opts.check && analysis.score < minScore) {
+        if (!machineOutput) {
+          console.error(
+            chalk.red(
+              `❌ Security score ${analysis.score}/100 is below the required minimum of ${minScore}.`
+            )
+          );
+        }
+        return 1;
       }
-      return 1;
-    }
 
-    return 0;
-  });
+      return 0;
+    }
+  );
 }

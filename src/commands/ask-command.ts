@@ -1,6 +1,7 @@
 import chalk from "chalk";
 
 import { parseGitHubUrl } from "../ingest.js";
+import { loadDataConfig } from "../plugins.js";
 import { quickAsk, runInteractiveMode } from "../interactive.js";
 import { isLocalPath, resolveRepo, type RepoSource } from "../repo-resolver.js";
 import {
@@ -25,6 +26,8 @@ export async function runAskCommand(
     verbose?: boolean;
     model?: string;
     noClone?: boolean;
+    auth?: boolean;
+    customHosts?: Record<string, import("../types.js").RepoProvider>;
     question?: string;
   }
 ): Promise<void> {
@@ -47,6 +50,9 @@ export async function runAskCommand(
   let repoSource: RepoSource | null = null;
   const useLocalRepo = Boolean(options.noClone || isLocalPath(repoUrl));
   try {
+    // Only host mappings are needed here; read them without executing JS/TS config.
+    const { config: configuredHosts } = await loadDataConfig();
+    const customHosts = { ...configuredHosts?.hosts, ...options.customHosts };
     if (useLocalRepo) {
       if (!isLocalPath(repoUrl)) {
         throw new Error("--no-clone requires a local directory path (for example: ./my-repo)");
@@ -55,7 +61,10 @@ export async function runAskCommand(
       repoInfo = repoSource.repoInfo;
       status(chalk.gray(`Repository: ${repoSource.path}`));
     } else {
-      repoInfo = parseGitHubUrl(repoUrl);
+      repoInfo =
+        Object.keys(customHosts).length > 0
+          ? parseGitHubUrl(repoUrl, { customHosts })
+          : parseGitHubUrl(repoUrl);
       status(chalk.gray(`Repository: ${repoInfo.fullName}`));
     }
   } catch (error: unknown) {
@@ -70,7 +79,9 @@ export async function runAskCommand(
   } else {
     status(chalk.gray("Cloning repository..."));
     try {
-      repoPath = await cloneRepository(repoInfo, options.branch, false);
+      repoPath = options.auth
+        ? await cloneRepository(repoInfo, options.branch, false, { allowAuth: true })
+        : await cloneRepository(repoInfo, options.branch, false);
     } catch (error: unknown) {
       console.error(chalk.red(`Clone failed: ${(error as Error).message}`));
       process.exit(1);

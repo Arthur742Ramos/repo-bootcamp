@@ -52,7 +52,7 @@ describe("getIndexHtml", () => {
       expect(html).toContain('id="analyzeForm"');
       expect(html).toContain('id="analyzeBtn"');
       expect(html).toContain('type="submit"');
-      expect(html).toContain("document.getElementById('analyzeForm').addEventListener('submit'");
+      expect(html).toContain('addEventListener("submit"');
     });
 
     it("has a progress container", () => {
@@ -68,7 +68,7 @@ describe("getIndexHtml", () => {
       expect(html).toContain("From repository to first task");
       expect(html).toContain("the web demo always uses a shallow clone");
       expect(html).toContain("Under 60 seconds");
-      expect(html).toContain("getElementById('emptyState').hidden = true");
+      expect(html).toContain('byId("emptyState").hidden = true');
     });
 
     it("has a results container", () => {
@@ -118,9 +118,9 @@ describe("getIndexHtml", () => {
       // The server sets a CSP that blocks inline event handlers, so the UI must
       // not rely on onclick attributes anywhere.
       expect(html).not.toContain("onclick=");
-      expect(html).toContain("getElementById('copyBtn').addEventListener('click'");
-      expect(html).toContain("getElementById('downloadBtn').addEventListener('click'");
-      expect(html).toContain("getElementById('closeBtn').addEventListener('click'");
+      expect(html).toContain('buttonById("copyBtn").addEventListener("click"');
+      expect(html).toContain('buttonById("downloadBtn").addEventListener("click"');
+      expect(html).toContain('buttonById("closeBtn").addEventListener("click"');
     });
   });
 
@@ -175,7 +175,7 @@ describe("getIndexHtml", () => {
 
     it("defines the showResults function", () => {
       const html = getIndexHtml();
-      expect(html).toContain("function showResults(data)");
+      expect(html).toContain("function showResults(");
     });
 
     it("defines the viewFile function", () => {
@@ -198,8 +198,8 @@ describe("getIndexHtml", () => {
       const html = getIndexHtml();
       expect(html).toContain("navigator.clipboard");
       expect(html).toContain("function legacyCopy(");
-      expect(html).toContain("document.execCommand('copy')");
-      expect(html).toContain("ta.className = 'clipboard-fallback'");
+      expect(html).toContain('document.execCommand("copy")');
+      expect(html).toContain('ta.className = "clipboard-fallback"');
     });
 
     it("races the async clipboard write against a timeout", () => {
@@ -223,7 +223,7 @@ describe("getIndexHtml", () => {
 
     it("posts to /api/analyze endpoint", () => {
       const html = getIndexHtml();
-      expect(html).toContain("'/api/analyze'");
+      expect(html).toContain('"/api/analyze"');
     });
 
     it("uses EventSource for SSE streaming", () => {
@@ -231,27 +231,33 @@ describe("getIndexHtml", () => {
       expect(html).toContain("EventSource");
       expect(html).toContain("/api/jobs/");
     });
+
+    it("bundles CSP-safe Mermaid SVG rendering", () => {
+      const html = getIndexHtml();
+      expect(html).toContain("function renderMermaidFigure(");
+      expect(html).toContain(".mermaid-diagram");
+    });
   });
 
   describe("file description mappings", () => {
     it("maps BOOTCAMP to description", () => {
       const html = getIndexHtml();
-      expect(html).toContain("'BOOTCAMP': 'One-page overview'");
+      expect(html).toContain('BOOTCAMP: "One-page overview"');
     });
 
     it("maps ONBOARDING to description", () => {
       const html = getIndexHtml();
-      expect(html).toContain("'ONBOARDING': 'Setup guide'");
+      expect(html).toContain('ONBOARDING: "Setup guide"');
     });
 
     it("maps ARCHITECTURE to description", () => {
       const html = getIndexHtml();
-      expect(html).toContain("'ARCHITECTURE': 'System design'");
+      expect(html).toContain('ARCHITECTURE: "System design"');
     });
 
     it("maps SECURITY to description", () => {
       const html = getIndexHtml();
-      expect(html).toContain("'SECURITY': 'Security analysis'");
+      expect(html).toContain('SECURITY: "Security analysis"');
     });
 
     it("maps all expected file types", () => {
@@ -275,7 +281,7 @@ describe("getIndexHtml", () => {
         "repo_facts.json",
       ];
       for (const key of expectedKeys) {
-        expect(html).toContain(`'${key}'`);
+        expect(html).toContain(key);
       }
     });
   });
@@ -291,7 +297,7 @@ describe("getIndexHtml", () => {
   describe("file preview modal (E4b)", () => {
     it("opens the modal immediately with a loading placeholder", () => {
       const html = getIndexHtml();
-      expect(html).toContain("modalContent.textContent = 'Loading");
+      expect(html).toContain('modalContent.textContent = "Loading');
       // The modal is shown from openModal(), invoked before the fetch resolves.
       expect(html).toContain("openModal();");
       expect(html).toContain("function openModal()");
@@ -301,7 +307,7 @@ describe("getIndexHtml", () => {
       const html = getIndexHtml();
       expect(html).toContain("if (!res.ok)");
       expect(html).toContain("Couldn't load ");
-      expect(html).toContain("classList.add('load-error')");
+      expect(html).toContain('classList.add("load-error")');
       expect(html).toContain("#modalContent.load-error");
     });
 
@@ -322,17 +328,17 @@ describe("getIndexHtml", () => {
       const html = getIndexHtml();
       expect(html).toContain("Connection lost");
       expect(html).toContain("function pollJobStatus(jobId, runToken");
-      expect(html).toContain("job.status === 'complete'");
-      expect(html).toContain("job.status === 'error'");
+      expect(html).toContain('job.status === "complete"');
+      expect(html).toContain('job.status === "error"');
     });
 
     it("ignores stale stream and polling results after a new run starts", () => {
       const html = getIndexHtml();
-      expect(html).toContain("let activeRunToken = 0");
+      expect(html).toContain("activeRunToken = 0");
       expect(html).toContain("function beginRun()");
       expect(html).toContain("function isCurrentRun(jobId, runToken)");
       expect(html).toContain("if (!isCurrentRun(jobId, runToken)) return;");
-      expect(html).toContain("pollTimer = setTimeout(poll, 2000)");
+      expect(html).toContain("pollTimer = setTimeout(");
       expect(html).toContain("clearTimeout(pollTimer)");
     });
   });
@@ -341,23 +347,21 @@ describe("getIndexHtml", () => {
     it("makes the container inert with an aria-hidden fallback and locks body scroll", () => {
       const html = getIndexHtml();
       expect(html).toContain("container.inert = true");
-      expect(html).toContain("setAttribute('aria-hidden', 'true')");
-      expect(html).toContain("document.body.classList.add('modal-open')");
+      expect(html).toContain('setAttribute("aria-hidden", "true")');
+      expect(html).toContain('document.body.classList.add("modal-open")');
     });
 
     it("reverses the isolation when the modal closes", () => {
       const html = getIndexHtml();
       expect(html).toContain("container.inert = false");
-      expect(html).toContain("removeAttribute('aria-hidden')");
-      expect(html).toContain("document.body.classList.remove('modal-open')");
+      expect(html).toContain('removeAttribute("aria-hidden")');
+      expect(html).toContain('document.body.classList.remove("modal-open")');
     });
 
     it("builds the focus trap from a runtime query, not a hard-coded list", () => {
       const html = getIndexHtml();
       expect(html).toContain("content.querySelectorAll(selector)");
-      expect(html).toContain("Array.prototype.filter.call");
-      // The old hard-coded [copyBtn, downloadBtn, closeBtn] array is gone.
-      expect(html).not.toContain("document.getElementById('copyBtn'),");
+      expect(html).not.toContain('byId("copyBtn"),');
     });
   });
 
@@ -374,8 +378,8 @@ describe("getIndexHtml", () => {
       expect(html).toContain('aria-describedby="repoUrlHint repoUrlError"');
       expect(html).toContain('id="repoUrlError"');
       expect(html).toContain("function setUrlError(");
-      expect(html).toContain("setUrlError('Please enter a repository URL')");
-      expect(html).toContain("setAttribute('aria-invalid', 'true')");
+      expect(html).toContain('setUrlError("Please enter a repository URL")');
+      expect(html).toContain('setAttribute("aria-invalid", "true")');
       expect(html).not.toContain("alert(");
     });
 
@@ -406,7 +410,7 @@ describe("getIndexHtml", () => {
       const html = getIndexHtml();
       expect(html).toContain('id="resultsHeading"');
       expect(html).toContain('tabindex="-1"');
-      expect(html).toContain("getElementById('resultsHeading')");
+      expect(html).toContain('getElementById("resultsHeading")');
       expect(html).toContain("heading.focus()");
       expect(html).toContain("heading.scrollIntoView(");
       expect(html).toContain("Analysis complete");
@@ -416,16 +420,16 @@ describe("getIndexHtml", () => {
   describe("headline stats (E4b)", () => {
     it("replaces internal Tool Calls telemetry with a user-relevant stat", () => {
       const html = getIndexHtml();
-      expect(html).not.toContain("'Tool Calls'");
+      expect(html).not.toContain('"Tool Calls"');
       expect(html).not.toContain("data.stats.toolCalls");
-      expect(html).toContain("data.files.length, 'Files Generated'");
+      expect(html).toContain('data.files.length, "Files Generated"');
     });
 
     it("keeps the onboarding-relevant headline stats", () => {
       const html = getIndexHtml();
       expect(html).toContain("Security Score (");
       expect(html).toContain("Onboarding Risk (");
-      expect(html).toContain("'Dependencies'");
+      expect(html).toContain('"Dependencies"');
     });
 
     describe("request and loading resilience", () => {
@@ -439,10 +443,10 @@ describe("getIndexHtml", () => {
 
       it("marks the form busy and shows progress immediately", () => {
         const html = getIndexHtml();
-        expect(html).toContain("form.setAttribute('aria-busy', 'true')");
+        expect(html).toContain('form.setAttribute("aria-busy", "true")');
         expect(html).toContain("progress.hidden = false");
-        expect(html).toContain("addProgressItem('Starting analysis...')");
-        expect(html).toContain("removeAttribute('aria-busy')");
+        expect(html).toContain('addProgressItem("Starting analysis...")');
+        expect(html).toContain('removeAttribute("aria-busy")');
       });
 
       it("keeps file actions disabled until content loads", () => {
@@ -455,7 +459,7 @@ describe("getIndexHtml", () => {
 
       it("falls back to a useful description for plugin documents", () => {
         const html = getIndexHtml();
-        expect(html).toContain("|| 'Generated document'");
+        expect(html).toContain('|| "Generated document"');
       });
     });
   });

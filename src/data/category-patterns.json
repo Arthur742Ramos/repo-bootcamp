@@ -12,7 +12,13 @@
     "msw",
     "faker",
     "sinon",
-    "enzyme"
+    "enzyme",
+    "junit",
+    "mockito",
+    "xunit",
+    "nunit",
+    "mstest",
+    "fluentassertions"
   ],
   "Build & Bundling": [
     "webpack",

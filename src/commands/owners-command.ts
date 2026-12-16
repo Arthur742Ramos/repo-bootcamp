@@ -5,14 +5,23 @@ import { promisify } from "util";
 import chalk from "chalk";
 
 import { scanRepositoryFiles } from "../services/clone-service.js";
+import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 const execFileAsync = promisify(execFile);
 
 /** Options accepted by the `bootcamp owners` command. */
 export interface OwnersCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the ownership map as JSON for machine consumption. */
   json?: boolean;
   /** Maximum files to scan. Defaults to 500. */
@@ -202,7 +211,11 @@ function printReport(
 export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptions): Promise<void> {
   await withResolvedRepo(repoUrl, opts, "Owners analysis failed", async (repoSource) => {
     const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const { subdir, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
+      probeTruncation: true,
+      ...scanOpts,
+    });
     const scanTruncated = scan.scanTruncated === true;
 
     let codeownersContent: string | null = null;
@@ -227,7 +240,8 @@ export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptio
       if (file.isDirectory || !file.path.includes("/")) continue;
       const dir = file.path.split("/")[0];
       const owners = areaOwners.get(dir) ?? new Set<string>();
-      for (const owner of ownersForPath(file.path, rules, false)) owners.add(owner);
+      const repoRelativePath = subdir ? `${subdir}/${file.path}` : file.path;
+      for (const owner of ownersForPath(repoRelativePath, rules, false)) owners.add(owner);
       areaOwners.set(dir, owners);
     }
     const areas = topLevelDirs(scan.files).map((dir) => ({

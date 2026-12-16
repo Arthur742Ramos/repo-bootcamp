@@ -17,12 +17,17 @@ import { withResolvedRepo } from "./_shared.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
 import { resolveScopedPackageManager } from "../scoped-package-manager.js";
 import { resolveScanRoot } from "../services/scan-scope.js";
+import type { RepoProvider } from "../types.js";
 
 /** Options accepted by the `bootcamp tasks` command. */
 export interface TasksCommandOptions {
   branch?: string;
   /** Discover tasks only inside this contained repository directory. */
   subdir?: string;
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the discovered tasks as JSON for machine consumption. */
   json?: boolean;
   /** Only show tasks in this category (install, build, test, lint, dev, run, release, other). */

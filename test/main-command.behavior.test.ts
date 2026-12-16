@@ -822,17 +822,6 @@ describe("runMainCommand --watch and --interactive", () => {
     vi.resetModules();
     const scanRepositoryFiles = vi.fn().mockResolvedValue(scanResult);
     const orchestrateAnalysis = vi.fn().mockResolvedValue(makeAnalysis(facts));
-    const analyzeRepo = vi.fn().mockResolvedValue({
-      facts,
-      stats: {
-        model: "mock-model",
-        toolCalls: [],
-        totalEvents: 0,
-        responseLength: 0,
-        startTime: Date.now(),
-        endTime: Date.now(),
-      },
-    });
     const prepareOutputDocuments = vi.fn().mockResolvedValue(makePreparedResult(facts));
     const writeGeneratedOutputs = vi
       .fn()
@@ -863,7 +852,6 @@ describe("runMainCommand --watch and --interactive", () => {
     vi.doMock("../src/services/output-writer.js", () => ({ writeGeneratedOutputs }));
     vi.doMock("../src/services/config-resolution.js", () => ({ resolveRunConfiguration }));
     vi.doMock("../src/watch.js", () => ({ startWatch }));
-    vi.doMock("../src/agent.js", () => ({ analyzeRepo }));
 
     const { runMainCommand } = await import("../src/commands/main-command.js");
     const exitSpy = vi
@@ -916,8 +904,10 @@ describe("runMainCommand --watch and --interactive", () => {
       const updatedCommitSha = "0123456789abcdef0123456789abcdef01234567";
       await capturedOnChange!(updatedCommitSha);
       expect(initialRepoInfo.commitSha).toBe(initialCommitSha);
-      expect(analyzeRepo.mock.calls[0][1].commitSha).toBe(updatedCommitSha);
-      expect(analyzeRepo.mock.calls[0][3].noCache).toBe(dirty);
+      expect(orchestrateAnalysis).toHaveBeenCalledTimes(2);
+      const watchAnalysisCall = orchestrateAnalysis.mock.calls[1][0];
+      expect(watchAnalysisCall.repoInfo.commitSha).toBe(updatedCommitSha);
+      expect(watchAnalysisCall.options.noCache).toBe(dirty);
       expect(prepareOutputDocuments.mock.calls.at(-1)![0].options.noCache).toBe(dirty);
       expect(prepareOutputDocuments.mock.calls.at(-1)![0].repoInfo.commitSha).toBe(
         updatedCommitSha
@@ -938,15 +928,14 @@ describe("runMainCommand --watch and --interactive", () => {
       expect(regeneratedManifest.repository.commitSha).toBe(updatedCommitSha);
 
       expect(scanRepositoryFiles.mock.calls.length).toBe(scansBefore + 1);
-      expect(analyzeRepo).toHaveBeenCalledTimes(1);
       expect(startWatch).toHaveBeenCalledWith(repoPath, expect.any(Object));
       expect(scanRepositoryFiles).toHaveBeenLastCalledWith(
         repoPath,
         200,
         expect.objectContaining({ subdir: "source-alias" })
       );
-      expect(analyzeRepo.mock.calls[0][0]).toBe(join(repoPath, "source-alias"));
-      expect(analyzeRepo.mock.calls[0][1].sourcePathPrefix).toBe("other-src");
+      expect(watchAnalysisCall.repoPath).toBe(join(repoPath, "source-alias"));
+      expect(watchAnalysisCall.repoInfo.sourcePathPrefix).toBe("other-src");
       expect(prepareOutputDocuments.mock.calls.at(-1)![0].repoPath).toBe(
         join(repoPath, "source-alias")
       );
@@ -963,6 +952,104 @@ describe("runMainCommand --watch and --interactive", () => {
       // SIGINT stops the watch handle before exiting.
       expect(() => sigintHandler!()).toThrow("EXIT_0");
       expect(stop).toHaveBeenCalled();
+    } finally {
+      if (sigintHandler) process.removeListener("SIGINT", sigintHandler as any);
+      if (sigtermHandler) process.removeListener("SIGTERM", sigtermHandler as any);
+      exitSpy.mockRestore();
+      logSpy.mockRestore();
+      onSpy.mockRestore();
+      await rm(repoPath, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps --no-ai watch regeneration deterministic without calling analyzeRepo", async () => {
+    const repoPath = await createLocalFixtureRepo();
+    const outputDir = join(repoPath, "bootcamp-output");
+    const scanResult = makeScanResult();
+
+    vi.resetModules();
+    const scanRepositoryFiles = vi.fn().mockResolvedValue(scanResult);
+    const analyzeRepo = vi
+      .fn()
+      .mockRejectedValue(new Error("analyzeRepo must not be called in --no-ai mode"));
+    const readCache = vi.fn().mockResolvedValue(null);
+    const writeCache = vi.fn().mockResolvedValue(undefined);
+    const prepareOutputDocuments = vi
+      .fn()
+      .mockImplementation(({ facts }: { facts: RepoFacts }) =>
+        Promise.resolve(makePreparedResult(facts))
+      );
+    const writeGeneratedOutputs = vi
+      .fn()
+      .mockResolvedValue({ documentCount: 1, emittedFiles: ["BOOTCAMP.md"] });
+    const resolveRunConfiguration = vi.fn().mockResolvedValue({
+      config: null,
+      styleConfig: makeStyleConfig(),
+      outputFormat: "markdown",
+    });
+
+    let capturedOnChange: ((commitSha?: string) => Promise<void>) | undefined;
+    const stop = vi.fn();
+    const startWatch = vi.fn().mockImplementation((_path: string, opts: any) => {
+      capturedOnChange = opts.onChangeDetected;
+      return { stop };
+    });
+
+    vi.doMock("../src/services/clone-service.js", () => ({
+      cloneRepository: vi.fn(),
+      cleanupRepository: vi.fn(),
+      scanRepositoryFiles,
+    }));
+    vi.doMock("../src/agent.js", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("../src/agent.js")>()),
+      analyzeRepo,
+    }));
+    vi.doMock("../src/cache.js", () => ({ readCache, writeCache }));
+    vi.doMock("../src/services/analysis-orchestration.js", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("../src/services/analysis-orchestration.js")>()),
+      prepareOutputDocuments,
+    }));
+    vi.doMock("../src/services/output-writer.js", () => ({ writeGeneratedOutputs }));
+    vi.doMock("../src/services/config-resolution.js", () => ({ resolveRunConfiguration }));
+    vi.doMock("../src/watch.js", () => ({ startWatch }));
+
+    const { runMainCommand } = await import("../src/commands/main-command.js");
+    const exitSpy = vi
+      .spyOn(process, "exit")
+      .mockImplementation((code?: string | number | null) => {
+        throw new Error(`EXIT_${code ?? 0}`);
+      });
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const onSpy = vi.spyOn(process, "on");
+
+    let sigintHandler: ((...a: any[]) => void) | undefined;
+    let sigtermHandler: ((...a: any[]) => void) | undefined;
+    try {
+      void runMainCommand(repoPath, {
+        ...BASE_OPTIONS,
+        jsonOnly: false,
+        watch: true,
+        noAi: true,
+        output: outputDir,
+      }).catch(() => {});
+
+      await vi.waitFor(() => expect(startWatch).toHaveBeenCalledTimes(1));
+      sigintHandler = onSpy.mock.calls.find((c) => c[0] === "SIGINT")?.[1] as any;
+      sigtermHandler = onSpy.mock.calls.find((c) => c[0] === "SIGTERM")?.[1] as any;
+
+      const updatedCommitSha = "fedcba9876543210fedcba9876543210fedcba98";
+      await capturedOnChange!(updatedCommitSha);
+
+      expect(analyzeRepo).not.toHaveBeenCalled();
+      expect(readCache).not.toHaveBeenCalled();
+      expect(writeCache).not.toHaveBeenCalled();
+      expect(prepareOutputDocuments).toHaveBeenCalledTimes(2);
+      const regeneratedManifest = JSON.parse(
+        await readFile(join(outputDir, "ANALYSIS_MANIFEST.json"), "utf-8")
+      );
+      expect(regeneratedManifest.repository.commitSha).toBe(updatedCommitSha);
+      expect(regeneratedManifest.analysis.model).toBe("deterministic");
+      expect(regeneratedManifest.analysis.toolCalls).toBe(0);
     } finally {
       if (sigintHandler) process.removeListener("SIGINT", sigintHandler as any);
       if (sigtermHandler) process.removeListener("SIGTERM", sigtermHandler as any);

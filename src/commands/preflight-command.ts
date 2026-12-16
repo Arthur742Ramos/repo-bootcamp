@@ -12,6 +12,7 @@ import { scanTomlMetadata, type TomlMetadataValue } from "../toml-metadata-scan.
 import { withResolvedRepo } from "./_shared.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
 import { resolveScanRoot } from "../services/scan-scope.js";
+import type { RepoProvider } from "../types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -20,6 +21,10 @@ export interface PreflightCommandOptions {
   branch?: string;
   /** Inspect declarations only in this contained repository directory. */
   subdir?: string;
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero if any declared tool is missing or mismatched (CI gate). */

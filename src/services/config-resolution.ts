@@ -87,9 +87,16 @@ export function resolveOutputFormat(format?: string): OutputFormat {
 }
 
 export async function resolveRunConfiguration(
-  options: BootcampOptions
+  options: BootcampOptions,
+  resolveOptions: {
+    /**
+     * Use this already-loaded configuration instead of searching the working
+     * directory (for example a data-only config from `loadDataConfig`).
+     */
+    config?: BootcampConfig | null;
+  } = {}
 ): Promise<ResolvedRunConfiguration> {
-  const config = await loadConfig();
+  const config = "config" in resolveOptions ? (resolveOptions.config ?? null) : await loadConfig();
   const defaults = config?.defaults;
 
   applyConfigDefault(options, "focus", defaults?.focus);
@@ -103,6 +110,10 @@ export async function resolveRunConfiguration(
 
   if (!options.systemPrompt && config?.prompts?.system) {
     options.systemPrompt = config.prompts.system;
+  }
+
+  if (config?.hosts || options.customHosts) {
+    options.customHosts = { ...config?.hosts, ...options.customHosts };
   }
 
   normalizeScanScope(options);

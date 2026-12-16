@@ -11,6 +11,7 @@ const io = vi.hoisted(() => ({
   failOpen: new Set<string>(),
   failRead: new Set<string>(),
   failStat: new Set<string>(),
+  deniedStat: new Set<string>(),
   directoryLinks: new Set<string>(),
 }));
 vi.mock("fs/promises", async (importOriginal) => {
@@ -51,6 +52,7 @@ vi.mock("fs/promises", async (importOriginal) => {
     lstat: async (path: string) => {
       io.stated.push(path);
       if (io.failStat.has(path)) throw Object.assign(new Error("deleted"), { code: "ENOENT" });
+      if (io.deniedStat.has(path)) throw Object.assign(new Error("denied"), { code: "EACCES" });
       return original.lstat(path);
     },
   };
@@ -81,6 +83,7 @@ afterEach(async () => {
   io.failOpen.clear();
   io.failRead.clear();
   io.failStat.clear();
+  io.deniedStat.clear();
   io.directoryLinks.clear();
 });
 
@@ -128,8 +131,35 @@ describe("bounded repository walk", () => {
     const root = await fixture(["blocked/secret.ts", "ok/keep.ts", "deleted.ts"]);
     io.failOpen.add(join(root, "blocked"));
     io.failStat.add(join(root, "deleted.ts"));
-    const files = await walkRepositoryFiles(root, 100, []);
+    const failures: string[] = [];
+    const files = await walkRepositoryFiles(root, 100, [], (path) => failures.push(path));
     expect(files.map((file) => file.path).sort()).toEqual(["blocked", "ok", "ok/keep.ts"]);
+    expect(failures).toContain("blocked");
+  });
+
+  it("does not report an entry deleted between listing and lstat", async () => {
+    const root = await fixture(["gone.ts", "gone-dir/leaf.ts", "keep.ts"]);
+    io.failStat.add(join(root, "gone.ts"));
+    io.failStat.add(join(root, "gone-dir"));
+    const failures: string[] = [];
+    const files = await walkRepositoryFiles(root, 100, [], (path) => failures.push(path));
+    expect(files.map((file) => file.path)).toEqual(["keep.ts"]);
+    expect(failures).toEqual([]);
+  });
+
+  it("reports entries that exist but cannot be inspected", async () => {
+    const root = await fixture(["denied.ts", "denied-dir/leaf.ts", "keep.ts"]);
+    io.deniedStat.add(join(root, "denied.ts"));
+    io.deniedStat.add(join(root, "denied-dir"));
+    const failures: Array<[string, string | undefined]> = [];
+    const files = await walkRepositoryFiles(root, 100, [], (path, error) =>
+      failures.push([path, error.code])
+    );
+    expect(files.map((file) => file.path)).toEqual(["keep.ts"]);
+    expect(failures.sort()).toEqual([
+      ["denied-dir", "EACCES"],
+      ["denied.ts", "EACCES"],
+    ]);
   });
 
   it("prunes excluded dependency trees without opening or stating them", async () => {
@@ -146,8 +176,10 @@ describe("bounded repository walk", () => {
   it("closes a failed directory iterator and continues other queued trees", async () => {
     const root = await fixture(["blocked/secret.ts", "ok/keep.ts"]);
     io.failRead.add(join(root, "blocked"));
-    const files = await walkRepositoryFiles(root, 100, []);
+    const failures: string[] = [];
+    const files = await walkRepositoryFiles(root, 100, [], (path) => failures.push(path));
     expect(files.map((file) => file.path).sort()).toEqual(["blocked", "ok", "ok/keep.ts"]);
+    expect(failures).toContain("blocked");
   });
 });
 

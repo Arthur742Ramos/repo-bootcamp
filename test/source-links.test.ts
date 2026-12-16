@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { evidenceUrl } from "../src/evidence.js";
 import { markdownToHtml } from "../src/formatter.js";
 import { buildBlobUrl } from "../src/source-links.js";
 import type { RepoInfo } from "../src/types.js";
@@ -98,6 +99,42 @@ describe("selected-directory source links", () => {
       buildBlobUrl({ ...repo, owner: "local", sourcePathPrefix: "packages/app" }, "src/index.ts")
     ).toBeNull();
     expect(buildBlobUrl({ ...repo, host: undefined }, "src/index.ts")).toBeNull();
+  });
+
+  it("builds Azure DevOps source and evidence links for branches, detached HEAD, and pinned commits", () => {
+    const adoRepo: RepoInfo = {
+      owner: "fabrikam/My Project",
+      repo: "inventory",
+      url: "https://dev.azure.com/fabrikam/My%20Project/_git/inventory",
+      branch: "main",
+      fullName: "fabrikam/My Project/inventory",
+      provider: "azure-devops",
+      host: "dev.azure.com",
+      sourcePathPrefix: "packages/api",
+    };
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(buildBlobUrl(adoRepo, "src/index.ts")).toBe(
+      "https://dev.azure.com/fabrikam/My%20Project/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GBmain"
+    );
+    expect(buildBlobUrl({ ...adoRepo, branch: "HEAD", commitSha: sha }, "src/index.ts")).toBe(
+      `https://dev.azure.com/fabrikam/My%20Project/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GC${sha}`
+    );
+    expect(buildBlobUrl({ ...adoRepo, branch: sha, commitSha: sha }, "src/index.ts")).toBe(
+      `https://dev.azure.com/fabrikam/My%20Project/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GC${sha}`
+    );
+    expect(
+      evidenceUrl(
+        { status: "matched", path: "src/index.ts", lineStart: 10, lineEnd: 12 },
+        { ...adoRepo, commitSha: sha }
+      )
+    ).toBe(
+      `https://dev.azure.com/fabrikam/My%20Project/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GC${sha}&line=10&lineEnd=12&lineStartColumn=1&lineEndColumn=1`
+    );
+    expect(
+      evidenceUrl({ status: "matched", path: "src/index.ts", lineStart: 5, lineEnd: 5 }, adoRepo)
+    ).toBe(
+      "https://dev.azure.com/fabrikam/My%20Project/_git/inventory?path=%2Fpackages%2Fapi%2Fsrc%2Findex.ts&version=GBmain&line=5&lineEnd=5&lineStartColumn=1&lineEndColumn=1"
+    );
   });
   it("does not turn traversal, empty files, or an absolute prefix into a scoped remote link", () => {
     const scoped = { ...repo, sourcePathPrefix: "packages/app" };

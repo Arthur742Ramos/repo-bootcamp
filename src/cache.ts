@@ -141,7 +141,7 @@ function cacheKey(
   const phaseSeed = phase === "facts" ? baseSeed : `${baseSeed}|phase=${phase}`;
   const hashSeed =
     phase === "deps"
-      ? `${phaseSeed}|projection=mixed-ecosystems-v12-contained-metadata`
+      ? `${phaseSeed}|projection=mixed-ecosystems-v13-dotnet-java`
       : phase === "facts"
         ? `${phaseSeed}|projection=facts-v2-effective-analysis-inputs`
         : phase === "security"

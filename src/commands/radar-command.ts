@@ -5,13 +5,21 @@ import { extractDependencies } from "../deps.js";
 import { generateTechRadar, getRiskEmoji } from "../radar.js";
 import { analyzeSecurityPatterns } from "../security.js";
 import { scanRepositoryFiles } from "../services/clone-service.js";
-import type { TechRadar } from "../types.js";
+import type { RepoProvider, TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
-import { withResolvedRepo } from "./_shared.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp radar` command. */
 export interface RadarCommandOptions {
   branch?: string;
+  /** Restrict analysis to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns to skip during the file scan. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the radar report as JSON for machine consumption. */
   json?: boolean;
   /** Exit non-zero on a partial scan or when the onboarding-risk score exceeds `maxRisk` (CI gate). */
@@ -88,14 +96,21 @@ export async function runRadarCommand(repoUrl: string, opts: RadarCommandOptions
 
   await withResolvedRepo(repoUrl, opts, "Radar analysis failed", async (repoSource) => {
     const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, { probeTruncation: true });
+    const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
+      probeTruncation: true,
+      ...scanOpts,
+    });
     const scanTruncated = scan.scanTruncated === true;
-    const packageJson = await readContainedFile(repoSource.path, "package.json")
+    const packageJson = await readContainedFile(scanRoot, "package.json")
       .then((content) => JSON.parse(content) as Record<string, unknown>)
       .catch(() => undefined);
 
-    const deps = await extractDependencies(repoSource.path);
-    const security = await analyzeSecurityPatterns(repoSource.path, scan.files, packageJson);
+    const deps = await extractDependencies(scanRoot, {
+      repositoryRoot: repoSource.path,
+      files: scan.files,
+    });
+    const security = await analyzeSecurityPatterns(scanRoot, scan.files, packageJson);
     const radar = generateTechRadar(
       scan.stack,
       scan.files,

@@ -28,11 +28,172 @@ import frameworkMaps from "./data/framework-maps.json" with { type: "json" };
 
 const execFileAsync = promisify(execFile);
 const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;
+const CUSTOM_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+const VALID_REPO_PROVIDERS: readonly RepoProvider[] = [
+  "github",
+  "gitlab",
+  "bitbucket",
+  "azure-devops",
+];
 const SUPPORTED_REPOSITORY_HOSTS: Record<string, RepoProvider> = {
   "github.com": "github",
   "gitlab.com": "gitlab",
   "bitbucket.org": "bitbucket",
+  "dev.azure.com": "azure-devops",
 };
+
+/** Options for parsing repository URLs with optional self-hosted Git providers. */
+export interface ParseRepoUrlOptions {
+  customHosts?: Record<string, RepoProvider>;
+}
+
+/** Options controlling Git clone authentication behavior. */
+export interface CloneRepoOptions {
+  /**
+   * Allow Git credential helpers, SSH URLs, and provider auth tokens from the
+   * environment. Always kept false in the web demo; opt-in only via CLI `--auth`.
+   */
+  allowAuth?: boolean;
+}
+
+/** Parse a CLI `--host-provider <host=provider>` specification. */
+export function parseHostProviderSpec(spec: string): [string, RepoProvider] {
+  const eq = spec.indexOf("=");
+  if (eq <= 0 || eq === spec.length - 1) {
+    throw new Error(
+      `Invalid --host-provider value: ${JSON.stringify(spec)}. Expected <hostname>=<provider> (e.g. git.example.com=github).`
+    );
+  }
+  const host = spec.slice(0, eq).trim().toLowerCase();
+  const provider = spec
+    .slice(eq + 1)
+    .trim()
+    .toLowerCase() as RepoProvider;
+  if (!CUSTOM_HOST_PATTERN.test(host) || host.includes("..")) {
+    throw new Error(`Invalid repository hostname in --host-provider: ${JSON.stringify(host)}`);
+  }
+  if (!VALID_REPO_PROVIDERS.includes(provider)) {
+    throw new Error(
+      `Unsupported provider ${JSON.stringify(provider)} in --host-provider. Use: ${VALID_REPO_PROVIDERS.join(", ")}.`
+    );
+  }
+  return [host, provider];
+}
+
+/** Parse repeatable `--host-provider` specs into a normalized host map. */
+export function parseHostProviderSpecs(specs?: string[]): Record<string, RepoProvider> | undefined {
+  if (!specs || specs.length === 0) return undefined;
+  const result: Record<string, RepoProvider> = {};
+  for (const spec of specs) {
+    const [host, provider] = parseHostProviderSpec(spec);
+    result[host] = provider;
+  }
+  return result;
+}
+
+function buildHostRegistry(
+  customHosts?: Record<string, RepoProvider>
+): Record<string, RepoProvider> {
+  if (!customHosts) return SUPPORTED_REPOSITORY_HOSTS;
+  const merged: Record<string, RepoProvider> = { ...SUPPORTED_REPOSITORY_HOSTS };
+  for (const [rawHost, rawProvider] of Object.entries(customHosts)) {
+    const host = rawHost.trim().toLowerCase();
+    const provider = String(rawProvider).trim().toLowerCase() as RepoProvider;
+    if (!CUSTOM_HOST_PATTERN.test(host) || host.includes("..")) {
+      throw new Error(`Invalid custom repository host: ${JSON.stringify(rawHost)}`);
+    }
+    if (!VALID_REPO_PROVIDERS.includes(provider)) {
+      throw new Error(`Unsupported provider for host ${JSON.stringify(host)}: ${rawProvider}`);
+    }
+    merged[host] = provider;
+  }
+  return merged;
+}
+
+function isValidAzureDevOpsName(segment: string): boolean {
+  if (!segment || segment === "." || segment === ".." || segment !== segment.trim()) {
+    return false;
+  }
+  for (let i = 0; i < segment.length; i++) {
+    const code = segment.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      return false;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = segment.charCodeAt(++i);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return !/[/\\?#]|[^\S ]/.test(segment);
+}
+
+function buildAzureDevOpsSegments(
+  rawOrg: string,
+  rawProject: string | undefined,
+  rawRepo: string
+): {
+  owner: string;
+  repo: string;
+  urlPath: string;
+} {
+  const org = decodeURIComponent(rawOrg.trim());
+  const repo = decodeURIComponent(rawRepo.trim()).replace(/\.git$/, "");
+  const project = rawProject !== undefined ? decodeURIComponent(rawProject.trim()) : repo;
+
+  if (!org || org === "." || org === ".." || !REPO_SEGMENT_PATTERN.test(org)) {
+    throw new Error(`Invalid Azure DevOps repository segment: ${org || "(empty)"}`);
+  }
+  for (const seg of [project, repo]) {
+    if (!isValidAzureDevOpsName(seg)) {
+      throw new Error(`Invalid Azure DevOps repository segment: ${seg || "(empty)"}`);
+    }
+  }
+  return {
+    owner: `${org}/${project}`,
+    repo,
+    urlPath: `${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repo)}`,
+  };
+}
+
+function parseAzureDevOpsSegments(allSegments: string[]): {
+  owner: string;
+  repo: string;
+  urlPath: string;
+} {
+  const gitIdx = allSegments.indexOf("_git");
+  if (gitIdx >= 1 && allSegments.length > gitIdx + 1) {
+    const prefix = allSegments.slice(0, gitIdx);
+    if (prefix.length >= 3) {
+      const decodedPrefix = prefix.map((segment) => decodeURIComponent(segment.trim()));
+      const repo = decodeURIComponent(allSegments[gitIdx + 1].trim()).replace(/\.git$/, "");
+      if (decodedPrefix.some((segment) => !isValidAzureDevOpsName(segment))) {
+        throw new Error("Invalid Azure DevOps collection/project path.");
+      }
+      if (!isValidAzureDevOpsName(repo)) {
+        throw new Error(`Invalid Azure DevOps repository segment: ${repo || "(empty)"}`);
+      }
+      return {
+        owner: decodedPrefix.join("/"),
+        repo,
+        urlPath: `${decodedPrefix.map(encodeURIComponent).join("/")}/_git/${encodeURIComponent(repo)}`,
+      };
+    }
+    return buildAzureDevOpsSegments(
+      allSegments[0],
+      gitIdx >= 2 ? allSegments[1] : undefined,
+      allSegments[gitIdx + 1]
+    );
+  }
+  // SSH v3 form: v3/{org}/{project}/{repo}
+  if (allSegments[0] === "v3" && allSegments.length >= 4) {
+    return buildAzureDevOpsSegments(allSegments[1], allSegments[2], allSegments[3]);
+  }
+  throw new Error(
+    "Azure DevOps URL must include organization, project, and /_git/<repo> (or ssh v3/<org>/<project>/<repo>)"
+  );
+}
 
 function isSafeBranchName(branch: string): boolean {
   return (
@@ -46,12 +207,12 @@ function isSafeBranchName(branch: string): boolean {
 }
 
 function parseSegmentsForOwnerRepo(
-  host: string,
+  provider: RepoProvider,
   allSegments: string[]
 ): { owner: string; repo: string } {
   let segments = allSegments;
 
-  if (host === "gitlab.com") {
+  if (provider === "gitlab") {
     const markerIndex = segments.findIndex(
       (segment, index) =>
         index >= 2 && (segment === "-" || segment === "tree" || segment === "blob")
@@ -105,30 +266,49 @@ function parseSshRepositoryUrl(url: string): { host: string; pathSegments: strin
 }
 
 /**
- * Parse a repository URL (GitHub, GitLab, or Bitbucket) into owner/repo components
+ * Parse a repository URL (GitHub, GitLab, Bitbucket, Azure DevOps, or a
+ * configured self-hosted host) into owner/repo components.
  */
-export function parseGitHubUrl(url: string): RepoInfo {
+export function parseGitHubUrl(url: string, options?: ParseRepoUrlOptions): RepoInfo {
   const trimmedUrl = url?.trim();
   if (!trimmedUrl || /[\r\n\t]/.test(trimmedUrl)) {
     throw new Error(`Invalid GitHub URL: ${url}`);
   }
 
+  const hostRegistry = buildHostRegistry(options?.customHosts);
+
   try {
     const sshParsed = parseSshRepositoryUrl(trimmedUrl);
     if (sshParsed) {
-      const provider = SUPPORTED_REPOSITORY_HOSTS[sshParsed.host];
+      const normalizedHost =
+        sshParsed.host === "ssh.dev.azure.com" ? "dev.azure.com" : sshParsed.host;
+      const provider = hostRegistry[normalizedHost];
       if (!provider) {
         throw new Error(`Unsupported repository host: ${sshParsed.host}`);
       }
-      const { owner, repo } = parseSegmentsForOwnerRepo(sshParsed.host, sshParsed.pathSegments);
+      if (provider === "azure-devops") {
+        const { owner, repo, urlPath } = parseAzureDevOpsSegments(sshParsed.pathSegments);
+        return {
+          owner,
+          repo,
+          url: `https://${normalizedHost}/${urlPath}`,
+          cloneUrl: trimmedUrl,
+          branch: "main",
+          fullName: `${owner}/${repo}`,
+          provider,
+          host: normalizedHost,
+        };
+      }
+      const { owner, repo } = parseSegmentsForOwnerRepo(provider, sshParsed.pathSegments);
       return {
         owner,
         repo,
-        url: `https://${sshParsed.host}/${owner}/${repo}`,
+        url: `https://${normalizedHost}/${owner}/${repo}`,
+        cloneUrl: trimmedUrl,
         branch: "main",
         fullName: `${owner}/${repo}`,
         provider,
-        host: sshParsed.host,
+        host: normalizedHost,
       };
     }
 
@@ -145,9 +325,9 @@ export function parseGitHubUrl(url: string): RepoInfo {
       !trimmedUrl.includes("://") &&
       !trimmedUrl.includes("@") &&
       /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(trimmedUrl) &&
-      !SUPPORTED_REPOSITORY_HOSTS[shorthandSegments[0].toLowerCase()]
+      !hostRegistry[shorthandSegments[0].toLowerCase()]
     ) {
-      const { owner, repo } = parseSegmentsForOwnerRepo("github.com", shorthandSegments);
+      const { owner, repo } = parseSegmentsForOwnerRepo("github", shorthandSegments);
       return {
         owner,
         repo,
@@ -167,7 +347,7 @@ export function parseGitHubUrl(url: string): RepoInfo {
       throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
     }
     const host = parsed.hostname.toLowerCase();
-    const provider = SUPPORTED_REPOSITORY_HOSTS[host];
+    const provider = hostRegistry[host];
     if (!provider) {
       throw new Error(`Unsupported repository host: ${host}`);
     }
@@ -176,12 +356,35 @@ export function parseGitHubUrl(url: string): RepoInfo {
       .split("/")
       .map((segment) => segment.trim())
       .filter(Boolean);
-    const { owner, repo } = parseSegmentsForOwnerRepo(host, pathSegments);
+
+    // Built-in public hosts always use their canonical HTTPS endpoint, so an
+    // `http:` or custom-port URL cannot downgrade the clone to plaintext or
+    // redirect it to another service on the same hostname. Only hosts the
+    // operator mapped explicitly (`--host-provider` / config `hosts`) keep the
+    // scheme and port they were given.
+    const baseUrl = Object.hasOwn(SUPPORTED_REPOSITORY_HOSTS, host)
+      ? `https://${host}`
+      : parsed.origin;
+
+    if (provider === "azure-devops") {
+      const { owner, repo, urlPath } = parseAzureDevOpsSegments(pathSegments);
+      return {
+        owner,
+        repo,
+        url: `${baseUrl}/${urlPath}`,
+        branch: "main",
+        fullName: `${owner}/${repo}`,
+        provider,
+        host,
+      };
+    }
+
+    const { owner, repo } = parseSegmentsForOwnerRepo(provider, pathSegments);
 
     return {
       owner,
       repo,
-      url: `https://${host}/${owner}/${repo}`,
+      url: `${baseUrl}/${owner}/${repo}`,
       branch: "main", // will be updated later
       fullName: `${owner}/${repo}`,
       provider,
@@ -192,6 +395,98 @@ export function parseGitHubUrl(url: string): RepoInfo {
   }
 }
 
+function normalizeEnvHost(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      return new URL(trimmed).hostname.toLowerCase() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return trimmed.replace(/\/+$/, "").toLowerCase();
+}
+
+function resolveCloneHost(repoInfo: RepoInfo, cloneUrl: string): string | undefined {
+  try {
+    return new URL(cloneUrl).host.toLowerCase() || undefined;
+  } catch {
+    return repoInfo.host?.trim().toLowerCase() || undefined;
+  }
+}
+
+function getProviderAuthHeader(provider?: RepoProvider, host?: string): string | null {
+  const rawHost = host?.trim().toLowerCase();
+  const normalizedHost = rawHost ? new URL(`https://${rawHost}`).hostname.toLowerCase() : undefined;
+  if (!normalizedHost) return null;
+
+  if (provider === "gitlab") {
+    const configuredGitLabHost = normalizeEnvHost(process.env.GITLAB_HOST);
+    if (normalizedHost !== "gitlab.com" && normalizedHost !== configuredGitLabHost) {
+      return null;
+    }
+
+    const token = process.env.GITLAB_TOKEN?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`oauth2:${token}`, "utf8").toString("base64")}`;
+  }
+  if (provider === "azure-devops") {
+    // Azure DevOps PATs and pipeline tokens are cloud credentials with no host
+    // binding of their own, so they go only to the Azure DevOps Services
+    // endpoint. Custom hosts mapped as `azure-devops` (Azure DevOps Server)
+    // rely on the operator's Git credential helpers or SSH instead.
+    if (normalizedHost !== "dev.azure.com") return null;
+    const token =
+      process.env.AZURE_DEVOPS_EXT_GIT_PAT?.trim() || process.env.SYSTEM_ACCESSTOKEN?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`:${token}`, "utf8").toString("base64")}`;
+  }
+  if (provider === "github") {
+    let token: string | undefined;
+    if (normalizedHost === "github.com") {
+      token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    } else {
+      // Like GITLAB_TOKEN/GITLAB_HOST above, an enterprise token is sent only to
+      // the host it is explicitly bound to (`GH_HOST`, as with the gh CLI), never
+      // to every custom host that happens to be mapped as `github`.
+      const configuredGitHubHost = normalizeEnvHost(process.env.GH_HOST);
+      if (normalizedHost !== configuredGitHubHost) return null;
+      token =
+        process.env.GH_ENTERPRISE_TOKEN?.trim() || process.env.GITHUB_ENTERPRISE_TOKEN?.trim();
+    }
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
+  }
+  if (!provider && normalizedHost === "github.com") {
+    const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    if (!token) return null;
+    return `Authorization: Basic ${Buffer.from(`x-access-token:${token}`, "utf8").toString("base64")}`;
+  }
+  return null;
+}
+
+/** Build the same transient host-scoped token environment for clone and watch fetches. */
+export function createGitAuthEnvironment(
+  repoInfo: RepoInfo,
+  cloneUrl: string,
+  baseEnv: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv, GIT_TERMINAL_PROMPT: "0" };
+  if (!/^https:\/\//i.test(cloneUrl)) return env;
+  const cloneHost = resolveCloneHost(repoInfo, cloneUrl);
+  const authHeader = getProviderAuthHeader(repoInfo.provider, cloneHost);
+  if (!authHeader) return env;
+
+  const rawCount = env.GIT_CONFIG_COUNT?.trim();
+  const parsedCount = rawCount && /^\d+$/.test(rawCount) ? Number.parseInt(rawCount, 10) : NaN;
+  const existingCount = Number.isSafeInteger(parsedCount) ? parsedCount : 0;
+  env.GIT_CONFIG_COUNT = String(existingCount + 1);
+  env[`GIT_CONFIG_KEY_${existingCount}`] = `http.${new URL(cloneUrl).origin}/.extraheader`;
+  env[`GIT_CONFIG_VALUE_${existingCount}`] = authHeader;
+  return env;
+}
+
 /**
  * Clone a repository to a temporary directory
  */
@@ -199,8 +494,10 @@ export async function cloneRepo(
   repoInfo: RepoInfo,
   targetDir: string,
   branch?: string,
-  fullClone?: boolean
+  fullClone?: boolean,
+  options?: CloneRepoOptions
 ): Promise<string> {
+  const allowAuth = options?.allowAuth === true;
   if (!repoInfo?.url || typeof repoInfo.url !== "string") {
     throw new Error("Invalid repository URL");
   }
@@ -225,8 +522,18 @@ export async function cloneRepo(
     throw new Error("Unsafe clone path");
   }
 
-  const cloneUrl =
-    /^https?:\/\//i.test(repoInfo.url) && !repoInfo.url.endsWith(".git")
+  const useSshClone =
+    allowAuth &&
+    typeof repoInfo.cloneUrl === "string" &&
+    /^(?:ssh:\/\/)?git@/i.test(repoInfo.cloneUrl) &&
+    !repoInfo.cloneUrl.startsWith("-") &&
+    !/[\r\n\t]/.test(repoInfo.cloneUrl);
+
+  const cloneUrl = useSshClone
+    ? repoInfo.cloneUrl!
+    : /^https?:\/\//i.test(repoInfo.url) &&
+        repoInfo.provider !== "azure-devops" &&
+        !repoInfo.url.endsWith(".git")
       ? `${repoInfo.url}.git`
       : repoInfo.url;
   // `-c protocol.file.allow=user` is git's post-CVE-2022-39253 default: it permits
@@ -287,20 +594,23 @@ export async function cloneRepo(
   };
 
   try {
-    // Harden the clone environment: never prompt for or fetch credentials, and
-    // ignore the operator's global/system gitconfig so an untrusted repo URL
-    // cannot reach private repositories via stored credential helpers or
-    // `insteadOf`/`http.extraheader` rewrites.
+    // Default (and always in web demo): harden the clone environment so an
+    // untrusted URL cannot reach private repositories via stored credential
+    // helpers or gitconfig rewrites. CLI `--auth` explicitly opts in to the
+    // operator's credential helpers/SSH/env tokens while keeping non-interactive.
+    const cloneEnv: NodeJS.ProcessEnv = allowAuth
+      ? createGitAuthEnvironment(repoInfo, cloneUrl)
+      : {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_ASKPASS: "echo",
+          // Git for Windows supports /dev/null, but rejects os.devNull's \\.\nul.
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+        };
     await execFileAsync("git", cloneArgs, {
       timeout: CLONE_TIMEOUT_MS,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_ASKPASS: "echo",
-        // Git for Windows supports /dev/null, but rejects os.devNull's \\.\nul.
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_SYSTEM: "/dev/null",
-      },
+      env: cloneEnv,
     });
   } catch (error: unknown) {
     try {
@@ -343,9 +653,13 @@ export async function cloneRepo(
 async function scanDirectory(
   basePath: string,
   maxFiles: number,
-  options: { exclude?: string[]; subdir?: string } = {}
+  options: {
+    exclude?: string[];
+    subdir?: string;
+    onWalkError?: (path: string, error: NodeJS.ErrnoException) => void;
+  } = {}
 ): Promise<FileInfo[]> {
-  const { exclude = [], subdir } = options;
+  const { exclude = [], subdir, onWalkError } = options;
   if (!Number.isInteger(maxFiles) || maxFiles <= 0) {
     throw new Error(`Invalid maxFiles: ${maxFiles}. Use a positive integer.`);
   }
@@ -358,7 +672,7 @@ async function scanDirectory(
     ...exclude,
   ];
 
-  return walkRepositoryFiles(scanRoot, maxFiles, ignorePatterns);
+  return walkRepositoryFiles(scanRoot, maxFiles, ignorePatterns, onWalkError);
 }
 
 /**
@@ -925,12 +1239,24 @@ async function readKeySourceFiles(
 export async function scanRepo(
   repoPath: string,
   maxFiles: number,
-  options: { exclude?: string[]; subdir?: string; probeTruncation?: boolean } = {}
+  options: {
+    exclude?: string[];
+    subdir?: string;
+    probeTruncation?: boolean;
+    onWalkError?: (path: string, error: NodeJS.ErrnoException) => void;
+  } = {}
 ): Promise<ScanResult> {
   // Strip the lookahead entry before deriving any evidence, not just before reporting.
   const scanLimit =
     options.probeTruncation && Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles + 1 : maxFiles;
-  const scanned = await scanDirectory(repoPath, scanLimit, options);
+  let scanWalkIncomplete = false;
+  const scanned = await scanDirectory(repoPath, scanLimit, {
+    ...options,
+    onWalkError: (path, error) => {
+      scanWalkIncomplete = true;
+      options.onWalkError?.(path, error);
+    },
+  });
   const scanTruncated = scanned.length > maxFiles;
   const files = scanTruncated ? scanned.slice(0, maxFiles) : scanned;
   // File paths from the validated walk are relative to the selected directory.
@@ -1007,6 +1333,7 @@ export async function scanRepo(
   return {
     files,
     ...(options.probeTruncation ? { scanTruncated } : {}),
+    ...(scanWalkIncomplete ? { scanWalkIncomplete: true } : {}),
     stack,
     monorepo,
     commands,

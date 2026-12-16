@@ -234,7 +234,7 @@ describe("effective analysis inputs with real facts cache and saved responses", 
       const entry = (await listCacheEntries()).find((entry) => entry.entry?.repoFullName === repo)!;
       const projection =
         phase === "deps"
-          ? "|projection=mixed-ecosystems-v12-contained-metadata"
+          ? "|projection=mixed-ecosystems-v13-dotnet-java"
           : phase === "security"
             ? "|projection=security-v1-contained-metadata"
             : "";

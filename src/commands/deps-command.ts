@@ -6,11 +6,20 @@ import {
   type Dependency,
   type DependencyAnalysis,
 } from "../deps.js";
-import { withResolvedRepo } from "./_shared.js";
+import type { RepoProvider } from "../types.js";
+import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 
 /** Options accepted by the `bootcamp deps` command. */
 export interface DepsCommandOptions {
   branch?: string;
+  /** Restrict dependency inspection to a relative sub-path of the repository. */
+  subdir?: string;
+  /** Extra glob patterns whose manifests are skipped during dependency discovery. */
+  exclude?: string[];
+  /** Opt-in to allow Git credentials/SSH for private or enterprise repositories. */
+  auth?: boolean;
+  /** Custom self-hosted Git host-to-provider mappings. */
+  customHosts?: Record<string, RepoProvider>;
   /** Emit the dependency analysis as JSON for machine consumption. */
   json?: boolean;
   /** Print the Mermaid dependency graph instead of the human-readable report. */
@@ -27,6 +36,9 @@ const MANAGER_LABEL: Record<string, string> = {
   poetry: "Poetry (pyproject.toml)",
   pip: "pip (requirements.txt)",
   go: "Go modules (go.mod)",
+  nuget: "NuGet (.csproj / Directory.Packages.props)",
+  maven: "Maven (pom.xml)",
+  gradle: "Gradle (build.gradle)",
 };
 
 function managerLabel(packageManager: string): string {
@@ -96,7 +108,12 @@ function printReport(deps: DependencyAnalysis, repoName: string): void {
  */
 export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions): Promise<void> {
   await withResolvedRepo(repoUrl, opts, "Dependency analysis failed", async (repoSource) => {
-    const deps = await extractDependencies(repoSource.path);
+    const { scanRoot, exclude } = await resolveCommandScanScope(repoSource.path, opts);
+    // Exclusions filter the bounded manifest walk with the file scanner's glob semantics.
+    const deps = await extractDependencies(scanRoot, {
+      repositoryRoot: repoSource.path,
+      ...(exclude ? { exclude } : {}),
+    });
 
     if (!deps) {
       if (opts.json) {
@@ -109,7 +126,7 @@ export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions):
         console.log(chalk.yellow("\n📦 No recognized dependency manifest found."));
         console.log(
           chalk.dim(
-            "Looked for package.json, Cargo.toml, pyproject.toml, requirements.txt, and go.mod.\n"
+            "Looked for package.json, Cargo.toml, pyproject.toml, requirements.txt, go.mod, .csproj/Directory.Packages.props, pom.xml, and build.gradle.\n"
           )
         );
       }
@@ -136,6 +153,7 @@ export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions):
             dev: deps.dev,
             peer: deps.peer,
             categories: deps.categories,
+            ...(deps.discoveryTruncated ? { discoveryTruncated: true } : {}),
           },
           null,
           2
@@ -143,6 +161,14 @@ export async function runDepsCommand(repoUrl: string, opts: DepsCommandOptions):
       );
     } else {
       printReport(deps, repoSource.repoInfo.fullName);
+    }
+    if (deps.discoveryTruncated) {
+      // Route to stderr under --json/--diagram so stdout stays machine-readable.
+      const note = chalk.yellow(
+        "Nested manifest discovery hit its limit; some dependencies may be missing. Narrow the scan with --subdir or --exclude."
+      );
+      if (opts.json || opts.diagram) console.error(note);
+      else console.log(note);
     }
   });
 }

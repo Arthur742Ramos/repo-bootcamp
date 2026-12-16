@@ -68,7 +68,22 @@ export function buildBlobUrl(repoInfo: RepoInfo | undefined, filePath: string): 
   // A model-provided path must not navigate out of the selected package.
   if (segments.includes("..")) return null;
   const encoded = segments.map(encodeSegment).join("/");
-  const base = `https://${repoInfo.host}/${repoInfo.owner}/${repoInfo.repo}`;
+  if (!repoInfo.url || !isWellFormedSourceText(repoInfo.url)) return null;
+  let endpoint = `https://${repoInfo.host}`;
+  try {
+    const url = new URL(repoInfo.url);
+    if (url.hostname.toLowerCase() === repoInfo.host.toLowerCase()) endpoint = url.origin;
+  } catch {
+    return null;
+  }
+  let base: string;
+  if (repoInfo.provider === "azure-devops") {
+    let end = repoInfo.url.length;
+    while (end > 0 && repoInfo.url.charCodeAt(end - 1) === 47) end--;
+    base = repoInfo.url.slice(0, end);
+  } else {
+    base = `${endpoint}/${repoInfo.owner}/${repoInfo.repo}`;
+  }
   // Tag checkouts report detached HEAD; link the concrete analyzed content.
   const sourceRef =
     repoInfo.branch === "HEAD" && repoInfo.commitSha ? repoInfo.commitSha : repoInfo.branch;
@@ -86,6 +101,20 @@ export function buildBlobUrl(repoInfo: RepoInfo | undefined, filePath: string): 
       return `${base}/-/blob/${ref}/${encoded}`;
     case "bitbucket":
       return `${base}/src/${ref}/${encoded}`;
+    case "azure-devops": {
+      if (!repoInfo.url || !isWellFormedSourceText(repoInfo.url)) return null;
+      const versionPrefix =
+        repoInfo.commitSha && (repoInfo.branch === "HEAD" || sourceRef === repoInfo.commitSha)
+          ? "GC"
+          : "GB";
+      const fileParam = `%2F${segments.map(encodeSegment).join("%2F")}`;
+      const versionParam = `${versionPrefix}${sourceRef.split("/").map(encodeSegment).join("%2F")}`;
+      const adoBase = repoInfo.url.replace(
+        /[!'()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+      );
+      return `${adoBase}?path=${fileParam}&version=${versionParam}`;
+    }
     default:
       return `${base}/blob/${ref}/${encoded}`;
   }

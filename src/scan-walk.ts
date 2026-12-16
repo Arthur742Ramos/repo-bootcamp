@@ -92,6 +92,21 @@ export function createFileExclusionMatcher(scanRoot: string, patterns: readonly 
 }
 
 /**
+ * An entry that vanished between listing and lstat is no longer part of the
+ * tree, so skipping it leaves the inventory accurate. Any other failure hides
+ * an entry (or a whole subtree) that still exists and must be reported.
+ */
+function reportEntryError(
+  path: string,
+  error: unknown,
+  onError?: (path: string, error: NodeJS.ErrnoException) => void
+): void {
+  const failure = error as NodeJS.ErrnoException;
+  if (failure?.code === "ENOENT") return;
+  if (onError) onError(path, failure);
+}
+
+/**
  * Walk one directory at a time, retaining at most maxFiles entries. Native
  * directory iteration closes its handle on exhaustion, failure, or early return;
  * queued directories are never opened after the limit has been reached.
@@ -99,7 +114,8 @@ export function createFileExclusionMatcher(scanRoot: string, patterns: readonly 
 export async function walkRepositoryFiles(
   scanRoot: string,
   maxFiles: number,
-  ignorePatterns: readonly string[]
+  ignorePatterns: readonly string[],
+  onError?: (path: string, error: NodeJS.ErrnoException) => void
 ): Promise<FileInfo[]> {
   const ignores = compileIgnores(ignorePatterns);
   const pending = [""];
@@ -111,7 +127,8 @@ export async function walkRepositoryFiles(
       // Recheck queued directories: never follow a directory replaced by a link.
       if (directoryPath && !(await lstat(join(scanRoot, directoryPath))).isDirectory()) continue;
       directory = await opendir(join(scanRoot, directoryPath));
-    } catch {
+    } catch (error) {
+      if (onError) onError(directoryPath, error as NodeJS.ErrnoException);
       continue; // unreadable/deleted directories contribute no entries
     }
     try {
@@ -135,7 +152,8 @@ export async function walkRepositoryFiles(
             // Older Windows Dirents can report junctions as directories. Validate
             // before retaining an entry as well as before opening queued trees.
             if (!(await lstat(join(scanRoot, path))).isDirectory()) continue;
-          } catch {
+          } catch (error) {
+            reportEntryError(path, error, onError);
             continue;
           }
           pending.push(path);
@@ -147,7 +165,8 @@ export async function walkRepositoryFiles(
             const metadata = await lstat(join(scanRoot, path));
             if (!metadata.isFile()) continue;
             size = metadata.size;
-          } catch {
+          } catch (error) {
+            reportEntryError(path, error, onError);
             continue;
           }
         }
@@ -156,6 +175,7 @@ export async function walkRepositoryFiles(
       }
     } catch (error) {
       if (!(error as NodeJS.ErrnoException).code) throw error;
+      if (onError) onError(directoryPath, error as NodeJS.ErrnoException);
       // A read failure closes this iterator and leaves other queued trees usable.
     }
   }

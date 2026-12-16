@@ -24,6 +24,9 @@ export interface WatchOptions {
   verbose?: boolean;
   /** Allow destructive fallback to git reset --hard when ff merge fails */
   allowHardReset?: boolean;
+  /** Transient Git config environment for authenticated remote Git operations
+   * (fetch plus merge/reset, which may lazily fetch blobs in a partial clone). */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface WatchHandle {
@@ -34,6 +37,8 @@ export interface WatchHandle {
 export interface FetchUpdateOptions {
   /** Allow destructive fallback to git reset --hard when ff merge fails */
   allowHardReset?: boolean;
+  /** Transient Git config environment passed to every Git command of the update. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -59,23 +64,30 @@ export async function fetchAndCheckUpdates(
   lastSha: string,
   options: FetchUpdateOptions = {}
 ): Promise<{ updated: boolean; newSha: string }> {
-  await execFileAsync("git", ["fetch", "origin"], { cwd: repoPath });
+  // Default clones are partial (`--filter=blob:none`), so merge/reset can lazily
+  // fetch missing blobs from the promisor remote. Every Git command here gets the
+  // same transient auth environment as the explicit fetch; the token stays in
+  // the process environment and is never written to the checkout's config.
+  const git = (args: string[]) =>
+    execFileAsync("git", args, { cwd: repoPath, ...(options.env ? { env: options.env } : {}) });
+
+  await git(["fetch", "origin"]);
 
   let remoteSha: string;
   try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "@{u}"], { cwd: repoPath });
+    const { stdout } = await git(["rev-parse", "@{u}"]);
     remoteSha = stdout.trim();
   } catch (err: unknown) {
     if (process.env.DEBUG)
       console.error("[debug] primary rev-parse failed:", (err as Error).message);
-    const { stdout } = await execFileAsync("git", ["rev-parse", "FETCH_HEAD"], { cwd: repoPath });
+    const { stdout } = await git(["rev-parse", "FETCH_HEAD"]);
     remoteSha = stdout.trim();
   }
 
   if (remoteSha !== lastSha) {
     // Fast-forward to get the new commits locally
     try {
-      await execFileAsync("git", ["merge", "--ff-only", "FETCH_HEAD"], { cwd: repoPath });
+      await git(["merge", "--ff-only", "FETCH_HEAD"]);
     } catch (err: unknown) {
       if (process.env.DEBUG) console.error("[debug]", (err as Error).message);
       if (!options.allowHardReset) {
@@ -84,7 +96,7 @@ export async function fetchAndCheckUpdates(
           { cause: err }
         );
       }
-      await execFileAsync("git", ["reset", "--hard", remoteSha], { cwd: repoPath });
+      await git(["reset", "--hard", remoteSha]);
     }
   }
 
@@ -128,6 +140,7 @@ export function startWatch(repoPath: string, opts: WatchOptions): WatchHandle {
       log("Checking for new commits...");
       const result = await fetchAndCheckUpdates(repoPath, lastSha, {
         allowHardReset: opts.allowHardReset,
+        env: opts.env,
       });
 
       if (result.updated) {

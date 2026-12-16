@@ -3,8 +3,19 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const runPreflightCommand = vi.fn().mockResolvedValue(undefined);
 const runAskCommand = vi.fn().mockResolvedValue(undefined);
 const runDocsCommand = vi.fn().mockResolvedValue(undefined);
+const runDepsCommand = vi.fn().mockResolvedValue(undefined);
+const runRadarCommand = vi.fn().mockResolvedValue(undefined);
+const runImpactCommand = vi.fn().mockResolvedValue(undefined);
+const runCouplingCommand = vi.fn().mockResolvedValue(undefined);
+const runCyclesCommand = vi.fn().mockResolvedValue(undefined);
+const runOwnersCommand = vi.fn().mockResolvedValue(undefined);
+const runTasksCommand = vi.fn().mockResolvedValue(undefined);
+const runHealthCommand = vi.fn().mockResolvedValue(undefined);
+const runMetricsCommand = vi.fn().mockResolvedValue(undefined);
 const runPullRequestDiff = vi.fn().mockResolvedValue(undefined);
 const runMainCommand = vi.fn().mockResolvedValue(undefined);
+const runSecurityCommand = vi.fn().mockResolvedValue(undefined);
+const runScanCommand = vi.fn().mockResolvedValue(undefined);
 const startServer = vi.fn();
 
 vi.mock("../src/commands/preflight-command.js", () => ({
@@ -16,11 +27,44 @@ vi.mock("../src/commands/ask-command.js", () => ({
 vi.mock("../src/commands/docs-command.js", () => ({
   runDocsCommand: (...args: any[]) => runDocsCommand(...args),
 }));
+vi.mock("../src/commands/deps-command.js", () => ({
+  runDepsCommand: (...args: any[]) => runDepsCommand(...args),
+}));
+vi.mock("../src/commands/radar-command.js", () => ({
+  runRadarCommand: (...args: any[]) => runRadarCommand(...args),
+}));
+vi.mock("../src/commands/impact-command.js", () => ({
+  runImpactCommand: (...args: any[]) => runImpactCommand(...args),
+}));
+vi.mock("../src/commands/coupling-command.js", () => ({
+  runCouplingCommand: (...args: any[]) => runCouplingCommand(...args),
+}));
+vi.mock("../src/commands/cycles-command.js", () => ({
+  runCyclesCommand: (...args: any[]) => runCyclesCommand(...args),
+}));
+vi.mock("../src/commands/owners-command.js", () => ({
+  runOwnersCommand: (...args: any[]) => runOwnersCommand(...args),
+}));
+vi.mock("../src/commands/tasks-command.js", () => ({
+  runTasksCommand: (...args: any[]) => runTasksCommand(...args),
+}));
+vi.mock("../src/commands/health-command.js", () => ({
+  runHealthCommand: (...args: any[]) => runHealthCommand(...args),
+}));
+vi.mock("../src/commands/metrics-command.js", () => ({
+  runMetricsCommand: (...args: any[]) => runMetricsCommand(...args),
+}));
 vi.mock("../src/commands/diff-command.js", () => ({
   runPullRequestDiff: (...args: any[]) => runPullRequestDiff(...args),
 }));
 vi.mock("../src/commands/main-command.js", () => ({
   runMainCommand: (...args: any[]) => runMainCommand(...args),
+}));
+vi.mock("../src/commands/security-command.js", () => ({
+  runSecurityCommand: (...args: any[]) => runSecurityCommand(...args),
+}));
+vi.mock("../src/commands/scan-command.js", () => ({
+  runScanCommand: (...args: any[]) => runScanCommand(...args),
 }));
 vi.mock("../src/web/server.js", () => ({
   startServer: (...args: any[]) => startServer(...args),
@@ -272,4 +316,59 @@ describe("CLI option routing past root-command flag collisions", () => {
     await runArgv(["-o", "before", "diff", "owner/repo#1", "-o", "after"]);
     expect(runPullRequestDiff.mock.calls[0][1].output).toBe("after");
   });
+
+  it("routes --format sarif on security and scan past the root --format collision", async () => {
+    await runArgv(["security", ".", "--format", "sarif"]);
+    expect(runSecurityCommand.mock.calls[0][1]).toMatchObject({ format: "sarif" });
+    await runArgv(["scan", ".", "--format", "sarif"]);
+    expect(runScanCommand.mock.calls[0][1]).toMatchObject({ format: "sarif" });
+  });
+
+  it.each([
+    ["preflight", runPreflightCommand, 1],
+    ["docs", runDocsCommand, 1],
+    ["deps", runDepsCommand, 1],
+    ["radar", runRadarCommand, 1],
+    ["impact", runImpactCommand, 2],
+    ["coupling", runCouplingCommand, 1],
+    ["cycles", runCyclesCommand, 1],
+    ["owners", runOwnersCommand, 1],
+    ["tasks", runTasksCommand, 1],
+    ["health", runHealthCommand, 1],
+    ["metrics", runMetricsCommand, 1],
+    ["scan", runScanCommand, 1],
+    ["security", runSecurityCommand, 1],
+  ] as const)(
+    "routes --auth and --host-provider to %s from both subcommand and root positions",
+    async (cmd, runner, optsIndex) => {
+      const repoUrl = "https://git.corp.example/acme/private-repo";
+
+      await runArgv([cmd, repoUrl, "--auth", "--host-provider", "git.corp.example=github"]);
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(runner.mock.calls[0][optsIndex]).toMatchObject({
+        auth: true,
+        customHosts: { "git.corp.example": "github" },
+      });
+
+      vi.clearAllMocks();
+      vi.resetModules();
+      ({ program } = await import("../src/cli.js"));
+
+      await runArgv([
+        "--auth",
+        "--host-provider=git.corp.example=github",
+        cmd,
+        repoUrl,
+        "--host-provider=gitlab.corp.example=gitlab",
+      ]);
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(runner.mock.calls[0][optsIndex]).toMatchObject({
+        auth: true,
+        customHosts: {
+          "git.corp.example": "github",
+          "gitlab.corp.example": "gitlab",
+        },
+      });
+    }
+  );
 });

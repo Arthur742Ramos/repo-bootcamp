@@ -2,9 +2,9 @@ import chalk from "chalk";
 import { mkdir, writeFile } from "fs/promises";
 import { join, resolve } from "path";
 
-import { analyzeRepo, type AnalysisStats } from "../agent.js";
+import type { AnalysisStats } from "../agent.js";
 import { formatDocName, type OutputFormat } from "../formatter.js";
-import { parseGitHubUrl, isWorkingTreeDirty } from "../ingest.js";
+import { createGitAuthEnvironment, parseGitHubUrl, isWorkingTreeDirty } from "../ingest.js";
 import { runInteractiveMode } from "../interactive.js";
 import type { BootcampConfig } from "../plugins.js";
 import { ProgressTracker } from "../progress.js";
@@ -20,7 +20,6 @@ import {
 import { updateSourcePathPrefix } from "../services/scan-scope.js";
 import { resolveRunConfiguration } from "../services/config-resolution.js";
 import { orchestrateAnalysis, prepareOutputDocuments } from "../services/analysis-orchestration.js";
-import { checkFactPaths } from "../fact-paths.js";
 import { writeGeneratedOutputs } from "../services/output-writer.js";
 import { emittedFileName } from "../services/output-inventory.js";
 import type { BootcampOptions, RepoFacts, RepoInfo, ScanResult } from "../types.js";
@@ -221,6 +220,8 @@ const DOCUMENT_DESCRIPTIONS: [string, string][] = [
   ["METRICS.md", "Codebase metrics & hotspots"],
   ["HEALTH.md", "Onboarding-readiness health check"],
   ["DIFF.md", "Version comparison"],
+  ["AGENTS.md", "Coding-agent context (AGENTS.md)"],
+  ["copilot-instructions.md", "GitHub Copilot instructions"],
 ];
 const ARTIFACT_DESCRIPTIONS: [string, string][] = [
   ["diagrams.mmd", "Mermaid diagrams"],
@@ -312,7 +313,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       repoSource = await resolveRepo(repoUrl, process.cwd(), options.branch || undefined);
       repoInfo = repoSource.repoInfo;
     } else {
-      repoInfo = parseGitHubUrl(repoUrl);
+      repoInfo = options.customHosts
+        ? parseGitHubUrl(repoUrl, { customHosts: options.customHosts })
+        : parseGitHubUrl(repoUrl);
     }
     const targetLabel = repoSource?.isLocal ? repoSource.path : repoInfo.fullName;
     if (!quiet) {
@@ -334,7 +337,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       repoPath = repoSource.path;
       progress.succeed(`Using local repository: ${repoPath}`);
     } else {
-      repoPath = await cloneRepository(repoInfo, options.branch, options.fullClone);
+      repoPath = options.auth
+        ? await cloneRepository(repoInfo, options.branch, options.fullClone, { allowAuth: true })
+        : await cloneRepository(repoInfo, options.branch, options.fullClone);
       progress.succeed(`Cloned ${repoInfo.fullName} (branch: ${repoInfo.branch})`);
     }
     runStats.cloneTime = Date.now() - cloneStart;
@@ -632,6 +637,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       intervalSeconds: options.watchInterval || 30,
       allowHardReset: options.watchForce || false,
       verbose: options.verbose,
+      ...(options.auth && !repoSource?.isLocal
+        ? { env: createGitAuthEnvironment(repoInfo, repoInfo.cloneUrl ?? repoInfo.url) }
+        : {}),
       onChangeDetected: async (commitSha) => {
         // Preserve the initial run metadata while giving regenerated manifests
         // and phase caches the commit that watch just checked out.
@@ -651,27 +659,25 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
           ...options,
           noCache: Boolean(options.noCache) || (await isWorkingTreeDirty(repoPath)),
         };
+        const watchAnalysisStart = Date.now();
         wp.startPhase("analyze");
-        const result = await analyzeRepo(
-          analysisRepoPath,
+        const analysis = await orchestrateAnalysis({
+          repoPath: analysisRepoPath,
           repoInfo,
-          newScan,
-          watchOptions,
-          (msg) => {
-            wp.update(msg);
-          },
-          styleConfig
-        );
-        const checkedFacts = await checkFactPaths(
-          result.facts,
-          analysisRepoPath,
-          newScan.files.map((file) => file.path)
-        );
+          scanResult: newScan,
+          options: watchOptions,
+          styleConfig,
+          progress: wp,
+          analysisStart: watchAnalysisStart,
+        });
         const styledFacts = {
-          ...checkedFacts,
-          firstTasks: checkedFacts.firstTasks.slice(0, styleConfig.firstTasksCount),
+          ...analysis.facts,
+          stack:
+            !analysis.facts.stack.packageManager && newScan.stack.packageManager
+              ? { ...analysis.facts.stack, packageManager: newScan.stack.packageManager }
+              : analysis.facts.stack,
+          firstTasks: analysis.facts.firstTasks.slice(0, styleConfig.firstTasksCount),
         };
-        wp.succeed("Analysis complete");
 
         wp.startPhase("generate", options.jsonOnly ? "JSON only" : "Writing selected documents");
         const generation = await generateOutputs({
@@ -694,9 +700,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
           facts: generation.facts,
           options: watchOptions,
           format: outputFormat,
-          durationMs: result.stats.endTime ? result.stats.endTime - result.stats.startTime : 0,
-          model: result.stats.model,
-          toolCalls: result.stats.toolCalls.length,
+          durationMs: analysis.durationMs,
+          model: analysis.model,
+          toolCalls: analysis.toolCalls,
         });
         const regeneratedFiles = await finalizeOutputs(generation, outputDir, repoInfo, manifest);
         wp.succeed(`Regenerated ${regeneratedFiles.length} files (including manifest)`);

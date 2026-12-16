@@ -181,6 +181,8 @@ export interface BootcampConfig {
     excludeDocs?: string[];
     customDocs?: { name: string; template: string }[];
   };
+  /** Custom self-hosted Git host-to-provider mappings (e.g. `{ "git.example.com": "github" }`). */
+  hosts?: Record<string, import("./types.js").RepoProvider>;
 }
 
 // v5's default loader no longer resolves merge keys or these data tags.
@@ -199,31 +201,57 @@ function loadYamlConfig(_file: string, content: string): unknown {
   return documents[0];
 }
 
-/**
- * Load configuration from .bootcamprc / bootcamp.config.* files
- */
-export async function loadConfig(configPath?: string): Promise<BootcampConfig | null> {
-  const explorer = cosmiconfig("bootcamp", {
-    searchPlaces: [
-      "package.json",
-      ".bootcamprc",
-      ".bootcamprc.json",
-      ".bootcamprc.yaml",
-      ".bootcamprc.yml",
-      ".bootcamprc.js",
-      ".bootcamprc.ts",
-      "bootcamp.config.json",
-      "bootcamp.config.js",
-      "bootcamp.config.ts",
-      ".bootcamp.json",
-    ],
+const CONFIG_SEARCH_PLACES = [
+  "package.json",
+  ".bootcamprc",
+  ".bootcamprc.json",
+  ".bootcamprc.yaml",
+  ".bootcamprc.yml",
+  ".bootcamprc.js",
+  ".bootcamprc.ts",
+  "bootcamp.config.json",
+  "bootcamp.config.js",
+  "bootcamp.config.ts",
+  ".bootcamp.json",
+];
+
+/** Extensions whose config files are executable modules rather than data. */
+const EXECUTABLE_CONFIG_EXTENSIONS = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"] as const;
+
+class ExecutableConfigSkippedError extends Error {
+  constructor(readonly filepath: string) {
+    super(`Skipped executable configuration: ${filepath}`);
+    this.name = "ExecutableConfigSkippedError";
+  }
+}
+
+function createConfigExplorer(dataOnly: boolean) {
+  const executableLoaders = dataOnly
+    ? Object.fromEntries(
+        EXECUTABLE_CONFIG_EXTENSIONS.map((ext) => [
+          ext,
+          (filepath: string): never => {
+            throw new ExecutableConfigSkippedError(filepath);
+          },
+        ])
+      )
+    : { ".ts": TypeScriptLoader() };
+  return cosmiconfig("bootcamp", {
+    searchPlaces: CONFIG_SEARCH_PLACES,
     loaders: {
-      ".ts": TypeScriptLoader(),
+      ...executableLoaders,
       ".yaml": loadYamlConfig,
       ".yml": loadYamlConfig,
       noExt: loadYamlConfig,
     },
   });
+}
+
+/**
+ * Load configuration from .bootcamprc / bootcamp.config.* files
+ */
+export async function loadConfig(configPath?: string): Promise<BootcampConfig | null> {
+  const explorer = createConfigExplorer(false);
 
   try {
     const result = configPath
@@ -232,6 +260,41 @@ export async function loadConfig(configPath?: string): Promise<BootcampConfig | 
     return result?.config ? (result.config as BootcampConfig) : null;
   } catch {
     return null;
+  }
+}
+
+/** Result of a data-only configuration lookup. */
+export interface DataConfigResult {
+  /** Parsed configuration, or null when none was found or it could not be read. */
+  config: BootcampConfig | null;
+  /**
+   * Path of an executable (JS/TS) configuration file that would have been used
+   * but was deliberately not imported. Callers whose behavior depends on the
+   * full configuration (for example cache identity) should not guess its
+   * contents.
+   */
+  skippedExecutable?: string;
+}
+
+/**
+ * Load configuration without executing code: JSON, YAML and `package.json`
+ * settings are read, while a `.js`/`.ts` config is detected but never
+ * imported. Use this for deterministic, read-only paths (report commands, the
+ * MCP server) that may run inside an untrusted checkout, where importing a
+ * repository-controlled config would execute that repository's code.
+ */
+export async function loadDataConfig(configPath?: string): Promise<DataConfigResult> {
+  const explorer = createConfigExplorer(true);
+  try {
+    const result = configPath
+      ? await explorer.load(configPath)
+      : await explorer.search(process.cwd());
+    return { config: result?.config ? (result.config as BootcampConfig) : null };
+  } catch (error: unknown) {
+    if (error instanceof ExecutableConfigSkippedError) {
+      return { config: null, skippedExecutable: error.filepath };
+    }
+    return { config: null };
   }
 }
 

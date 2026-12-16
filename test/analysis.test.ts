@@ -162,7 +162,10 @@ describe("runParallelAnalysis", () => {
   it("calls all analyzers with correct arguments", async () => {
     await runParallelAnalysis("/repo", mockScanResult);
 
-    expect(extractDependenciesMock).toHaveBeenCalledWith("/repo");
+    expect(extractDependenciesMock).toHaveBeenCalledWith("/repo", {
+      repositoryRoot: "/repo",
+      files: mockScanResult.files,
+    });
     expect(analyzeSecurityPatternsMock).toHaveBeenCalledWith(
       "/repo",
       mockScanResult.files,
