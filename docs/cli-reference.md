@@ -356,6 +356,9 @@ bootcamp deps ./my-repo --json
 
 # Emit the Mermaid dependency graph (pipe into a renderer or a Markdown fence)
 bootcamp deps ./my-repo --diagram
+
+# Skip nested .NET projects (or other matched manifests) during discovery
+bootcamp deps ./my-repo --exclude "samples/**"
 ```
 
 Supports npm, Cargo, pip/Poetry, and Go module manifests at the selected repository
@@ -370,6 +373,17 @@ app to a Dependency Categories collection containing every displayed category;
 invisible ordering links control layout without implying library dependencies.
 For example, a Python app with a Node formatter reports both the Python runtime
 packages and Node development tooling. No dependency installation is performed.
+
+.NET projects (`.csproj`, `.fsproj`, `.vbproj`) and `packages.config` files are
+discovered anywhere under the selected directory; each project takes central
+versions from its nearest `Directory.Packages.props`, including one inherited
+from a parent directory inside the repository. Inherited central files only
+resolve versions for selected projects; they never add dependencies by
+themselves. A package referenced by both a production and a test project is
+reported as a runtime dependency. `--exclude` skips matching .NET project,
+`packages.config`, and `Directory.Packages.props` files and Maven/Gradle build
+files inside the selected directory. Discovery is bounded; when it stops early,
+JSON sets `discoveryTruncated` to `true` and the report prints a warning.
 
 ### Tech Radar & Onboarding Risk
 
@@ -911,21 +925,21 @@ A manager-only exception applies when the explicitly supplied outer repository d
 
 All standalone analysis commands accept `--subdir <path>`, `--exclude <globs...>` (where applicable), `--auth`, and `--host-provider <host=provider>`.
 
-| Command                        | Description                                                                                                               |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `bootcamp docs <repo>`         | Analyze documentation drift (`--check`, local `--fix`, `--subdir`)                                                        |
-| `bootcamp scan <url>`          | Combined health + metrics + security dashboard (`--json`, `--format sarif`, `--check`, `--min-score`, `--baseline`)       |
-| `bootcamp health <url>`        | Score onboarding-readiness (`--json`, `--check`, `--min-score`, `--subdir`, `--exclude`)                                  |
-| `bootcamp metrics <url>`       | Report codebase metrics & approachability (`--json`, `--check`, `--min-score`, `--subdir`, `--exclude`)                   |
-| `bootcamp security <url>`      | Analyze security patterns & score (`--json`, `--format sarif`, `--check`, `--min-score`, `--subdir`, `--exclude`)         |
-| `bootcamp deps <url>`          | Report dependencies across npm, Cargo, pip/Poetry, Go, .NET/NuGet, Maven & Gradle (`--json`, `--diagram`, `--subdir`)     |
-| `bootcamp radar <url>`         | Tech radar + onboarding-risk score (`--json`, `--check`, `--max-risk`, `--subdir`, `--exclude`)                           |
-| `bootcamp impact <url> [file]` | Change impact / blast radius from the import graph (`--json`, `--top`, `--subdir`, `--exclude`)                           |
-| `bootcamp coupling <url>`      | Rank modules by import coupling: load-bearing core, hubs, orphans (`--json`, `--top`, `--subdir`, `--exclude`)            |
-| `bootcamp cycles <url>`        | Detect circular import dependencies (`--json`, `--check`, `--max-cycles`, `--subdir`, `--exclude`)                        |
-| `bootcamp preflight <url>`     | Check your machine against the repo's declared toolchain (`--json`, `--check`, `--subdir`)                                |
-| `bootcamp owners <url>`        | "Who do I ask?" — CODEOWNERS map + maintainers + top committers (`--json`, `--subdir`, `--exclude`)                       |
-| `bootcamp tasks <url>`         | "How do I build/test/run this?" — cross-ecosystem task discovery grouped by category (`--json`, `--category`, `--subdir`) |
+| Command                        | Description                                                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `bootcamp docs <repo>`         | Analyze documentation drift (`--check`, local `--fix`, `--subdir`)                                                                 |
+| `bootcamp scan <url>`          | Combined health + metrics + security dashboard (`--json`, `--format sarif`, `--check`, `--min-score`, `--baseline`)                |
+| `bootcamp health <url>`        | Score onboarding-readiness (`--json`, `--check`, `--min-score`, `--subdir`, `--exclude`)                                           |
+| `bootcamp metrics <url>`       | Report codebase metrics & approachability (`--json`, `--check`, `--min-score`, `--subdir`, `--exclude`)                            |
+| `bootcamp security <url>`      | Analyze security patterns & score (`--json`, `--format sarif`, `--check`, `--min-score`, `--subdir`, `--exclude`)                  |
+| `bootcamp deps <url>`          | Report dependencies across npm, Cargo, pip/Poetry, Go, .NET/NuGet, Maven & Gradle (`--json`, `--diagram`, `--subdir`, `--exclude`) |
+| `bootcamp radar <url>`         | Tech radar + onboarding-risk score (`--json`, `--check`, `--max-risk`, `--subdir`, `--exclude`)                                    |
+| `bootcamp impact <url> [file]` | Change impact / blast radius from the import graph (`--json`, `--top`, `--subdir`, `--exclude`)                                    |
+| `bootcamp coupling <url>`      | Rank modules by import coupling: load-bearing core, hubs, orphans (`--json`, `--top`, `--subdir`, `--exclude`)                     |
+| `bootcamp cycles <url>`        | Detect circular import dependencies (`--json`, `--check`, `--max-cycles`, `--subdir`, `--exclude`)                                 |
+| `bootcamp preflight <url>`     | Check your machine against the repo's declared toolchain (`--json`, `--check`, `--subdir`)                                         |
+| `bootcamp owners <url>`        | "Who do I ask?" — CODEOWNERS map + maintainers + top committers (`--json`, `--subdir`, `--exclude`)                                |
+| `bootcamp tasks <url>`         | "How do I build/test/run this?" — cross-ecosystem task discovery grouped by category (`--json`, `--category`, `--subdir`)          |
 
 ### Configure & maintain
 

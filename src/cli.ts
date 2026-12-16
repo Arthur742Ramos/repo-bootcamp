@@ -141,6 +141,7 @@ interface DepsActionOptions {
   [key: string]: unknown;
   branch?: string;
   subdir?: string;
+  exclude?: string[];
   auth?: boolean;
   hostProvider?: string[];
   json?: boolean;
@@ -905,6 +906,10 @@ program
   )
   .option("-b, --branch <branch>", "Branch to analyze", "")
   .option("--subdir <path>", "Inspect dependencies only in this repository directory")
+  .option(
+    "--exclude <globs...>",
+    "Extra glob patterns to skip when discovering nested dependency manifests (repeatable)"
+  )
   .option("--auth", "Allow Git credentials, SSH keys, and provider tokens for private repos")
   .option(
     "--host-provider <spec>",
@@ -919,6 +924,7 @@ program
   .action(async (repoUrl: string, rawOpts) => {
     const opts = getActionOptions<DepsActionOptions>(rawOpts as Command | DepsActionOptions);
     const subdir = getReportSubdir(opts);
+    const exclude = getReportExclude(opts);
     const auth = getReportAuth(opts);
     const customHosts = getReportCustomHosts(opts);
     // `-b/--branch` collides with the root command's option, which can capture
@@ -927,6 +933,7 @@ program
     await runDepsCommand(repoUrl, {
       branch: opts.branch || getCliFlagValue(["--branch", "-b"]) || "",
       ...(subdir ? { subdir } : {}),
+      ...(exclude ? { exclude } : {}),
       ...(auth ? { auth: true } : {}),
       ...(customHosts ? { customHosts } : {}),
       json: opts.json || false,
