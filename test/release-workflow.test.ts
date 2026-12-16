@@ -133,8 +133,8 @@ describe.skipIf(process.platform === "win32")("release workflow", () => {
       ["v2.2.0-rc.1", "3.0.0", "next"],
       ["v2.2.0", "", "latest"],
       ["v3.1.0", "3.0.0", "latest"],
-      ["v2.5.0", "3.0.0", "v2"],
-      ["v2.9.0", "2.10.0", "v2"],
+      ["v2.5.0", "3.0.0", "release-v2"],
+      ["v2.9.0", "2.10.0", "release-v2"],
     ]) {
       const result = runPublish(tag, latest);
       expect(result.status, result.stderr).toBe(0);
@@ -188,6 +188,14 @@ describe.skipIf(process.platform === "win32")("release workflow", () => {
   it("queues overlapping major alias updates without canceling them", () => {
     expect(workflow.jobs["update-major-tag"].concurrency).toEqual({
       group: "repo-bootcamp-major-action-tag",
+      "cancel-in-progress": false,
+      queue: "max",
+    });
+  });
+
+  it("serializes npm publishing across release versions without canceling pending jobs", () => {
+    expect(workflow.jobs.publish.concurrency).toEqual({
+      group: "repo-bootcamp-npm-publish",
       "cancel-in-progress": false,
       queue: "max",
     });

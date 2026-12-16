@@ -27,8 +27,11 @@ let distTag = "next";
 if (!candidate.includes("-")) {
   if (!parseStableVersion(candidate)) throw new Error(`Invalid stable release tag: ${candidate}`);
   const latest = latestVersion();
+  // npm rejects tags that parse as semver ranges, such as v2.
   distTag =
-    !latest || compareStableVersions(candidate, latest) > 0 ? "latest" : majorTag(candidate);
+    !latest || compareStableVersions(candidate, latest) > 0
+      ? "latest"
+      : `release-${majorTag(candidate)}`;
 }
 
 const publish = spawnSync(

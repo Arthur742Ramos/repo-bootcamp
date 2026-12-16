@@ -7,8 +7,8 @@ and the Microsoft Copilot SDK migration. The `v2` action alias is created or
 moved only to newer stable releases after their GitHub release succeeds;
 prereleases publish to npm's `next` tag and do not move the action alias.
 Stable releases advance npm's `latest` tag only when newer than its current
-version; older maintenance releases publish under their major tag (for example,
-`v2`). The action was not present in `v2.0.0`.
+version; older maintenance releases publish under a major-specific tag (for
+example, `release-v2`). The action was not present in `v2.0.0`.
 
 Before publishing, configure npm Trusted Publishing for `repo-bootcamp` at
 [npmjs.com](https://www.npmjs.com/) with repository

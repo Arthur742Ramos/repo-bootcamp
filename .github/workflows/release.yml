@@ -72,6 +72,10 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-latest
     needs: test
+    concurrency:
+      group: repo-bootcamp-npm-publish
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write
