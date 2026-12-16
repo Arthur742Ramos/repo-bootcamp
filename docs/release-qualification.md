@@ -4,8 +4,9 @@
 
 This release adds the composite GitHub Action, MCP server, offline kits, SARIF,
 and the Microsoft Copilot SDK migration. The `v2` action alias is created or
-moved to each stable release after its GitHub release succeeds; prereleases do
-not move it. The action was not present in `v2.0.0`.
+moved only to newer stable releases after their GitHub release succeeds;
+prereleases publish to npm's `next` tag and do not move the action alias. The
+action was not present in `v2.0.0`.
 
 Before publishing, configure npm Trusted Publishing for `repo-bootcamp` at
 [npmjs.com](https://www.npmjs.com/) with repository

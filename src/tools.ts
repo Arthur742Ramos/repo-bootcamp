@@ -69,6 +69,14 @@ export function safePath(repoPath: string, targetPath: string): string {
   return resolvedPath;
 }
 
+/** Resolve both sides so canonical repository aliases do not cause false escapes. */
+async function assertContainedPath(repoPath: string, targetPath: string): Promise<void> {
+  const [realRoot, realTarget] = await Promise.all([realpath(repoPath), realpath(targetPath)]);
+  if (!isPathInsideDir(realRoot, realTarget)) {
+    throw new Error("Path escapes repository root");
+  }
+}
+
 /**
  * Read a file from the repository
  */
@@ -100,16 +108,7 @@ function createReadFileTool(context: ToolContext): Tool<ReadFileToolArgs> {
       context.onToolCall?.("read_file", { path });
 
       try {
-        // Symlink containment: safePath's check is purely lexical, so a symlink
-        // *inside* the repo could still resolve to a target outside it. Dereference
-        // both the repo root and the resolved target, then re-check containment.
-        // Realpath BOTH sides so a canonicalized root (e.g. macOS /var ->
-        // /private/var) never false-rejects a legitimate read.
-        const realRoot = await realpath(context.repoPath);
-        const realTarget = await realpath(fullPath);
-        if (!isPathInsideDir(realRoot, realTarget)) {
-          throw new Error("Path escapes repository root");
-        }
+        await assertContainedPath(context.repoPath, fullPath);
 
         const content = await readFile(fullPath, "utf-8");
         const lines = content.split("\n");
@@ -167,6 +166,7 @@ function createListFilesTool(context: ToolContext): Tool<ListFilesToolArgs> {
       context.onToolCall?.("list_files", { path, pattern, recursive });
 
       try {
+        await assertContainedPath(context.repoPath, fullPath);
         const results: string[] = [];
 
         async function scanDir(dir: string, depth: number = 0): Promise<void> {
@@ -264,6 +264,7 @@ function createSearchTool(context: ToolContext): Tool<SearchToolArgs> {
       context.onToolCall?.("search", { pattern, path, filePattern });
 
       try {
+        await assertContainedPath(context.repoPath, searchPath);
         // --path-separator / normalizes Windows backslashes to forward slashes
         // in printed paths; combined with cwd + a relative search target, the
         // output never contains absolute paths.
@@ -347,6 +348,7 @@ function createRepoMetadataTool(context: ToolContext): Tool<RepoMetadataToolArgs
         async function countFiles(dir: string): Promise<void> {
           const entries = await readdir(dir, { withFileTypes: true });
           for (const entry of entries) {
+            if (entry.isSymbolicLink()) continue;
             if (entry.isDirectory()) {
               if (!["node_modules", ".git", "dist", "build", "vendor"].includes(entry.name)) {
                 await countFiles(join(dir, entry.name));

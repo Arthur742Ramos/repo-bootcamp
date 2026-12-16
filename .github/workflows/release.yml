@@ -99,7 +99,14 @@ jobs:
         run: npm run build
 
       - name: Publish to npm
-        run: npm publish --provenance --access public
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public --tag latest
+          fi
 
   github-release:
     name: Publish GitHub release archive
@@ -144,6 +151,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: github-release
     if: ${{ !contains(github.ref_name, '-') }}
+    concurrency:
+      group: repo-bootcamp-major-action-tag
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -153,8 +163,4 @@ jobs:
       - name: Move the major action tag to this release
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          major="${RELEASE_TAG%%.*}"
-          git tag -f "$major" HEAD
-          git push --force origin "refs/tags/$major"
+        run: node scripts/update-major-tag.mjs
