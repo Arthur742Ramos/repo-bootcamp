@@ -11,7 +11,7 @@
 - Keep-a-Changelog format is actively used and best for release-facing QA/CI notes.
 - README “By the Numbers” and Development sections are key places for test/CI truth updates.
 - CI quality gates now include matrix testing, dependency scanning, SBOM artifacts, and explicit lint/typecheck separation.
-- Coverage thresholds are documented and enforced by Vitest config, but full-suite coverage remains an ongoing debt area.
+- Coverage thresholds are documented and enforced by Vitest config and CI.
 
 ## 2026-03-02T22:05:20+00:00
 

@@ -11,14 +11,14 @@
 - Prefer **surgical edits** to preserve current behavior and avoid prompt-test regressions.
 - Add supertest-based HTTP tests for fidelity, while keeping existing test intent and route expectations.
 - Keep error-boundary improvements focused on timeout/request/clone edges, not broad refactors.
-- Treat coverage threshold rollout as the primary trade-off: strict immediate enforcement vs staged ratcheting.
+- Coverage thresholds (80% lines, 70% branches) are enforced by `vitest.config.ts` and run in CI; keep them passing.
 
 ## 2026-03-02T22:05:20+00:00
 
 - **Use cosmiconfig-based loading** to gain flexible config-file discovery with minimal custom parser logic.
 - **Keep `index.ts` library-only** and move CLI to `cli.ts` to eliminate import side effects for programmatic consumers.
 - **Inject LLM client via interface** with default concrete client to improve testability without changing callsites immediately.
-- **Adopt real dual ESM/CJS packaging** (extra build complexity) to satisfy `exports` requirements correctly instead of fragile `require` fallbacks.
+- **Ship ESM only.** The CommonJS build was dropped, and `scripts/check-packaging.mjs` fails if a `require` export or `dist/cjs` output returns.
 
 ## 2026-03-02T22:06:01+00:00
 

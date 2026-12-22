@@ -26,7 +26,7 @@ The voice is direct and benefit-first, with a dry, lightly irreverent edge ("Sto
 
 ## Anti-references
 
-- **The generic "AI dark-mode dev tool" look** the current web demo embodies: a navy-gradient background, neon cyan→green gradient text and buttons, and muted gray body copy. This is the saturated 2026 AI default and the single thing to move away from — it makes a genuinely capable tool read as a weekend template.
+- **The generic "AI dark-mode dev tool" look**: a navy-gradient background, neon cyan→green gradient text and buttons, and muted gray body copy. This is the saturated 2026 AI default — it makes a genuinely capable tool read as a weekend template.
 - **Gradient text headings** (`background-clip: text`). A shared absolute ban; never meaningful.
 - **Heavyweight enterprise doc portals** (Confluence / SharePoint wikis): slow, bureaucratic, perpetually stale. Repo Bootcamp is their opposite — instant and regenerable.
 - **Over-animated, pitch-deck SaaS landing pages.** This is a tool, not a funnel. The web surface stays task-focused; no orchestrated scroll choreography or hero-metric templates.
@@ -43,4 +43,4 @@ The voice is direct and benefit-first, with a dry, lightly irreverent edge ("Sto
 
 Target **WCAG 2.1 AA.** The existing web template already does some things right — `sr-only` labels, `aria-live` progress regions, a proper `role="dialog"` modal with Escape-to-close — and that baseline must be preserved and extended.
 
-Known debts to fix: muted gray (`#888`) subtitle and label text on the dark background fails AA; body and placeholder text must reach ≥4.5:1 and large text ≥3:1. Every interactive control needs a visible focus ring and full keyboard operability, and the modal needs proper focus trapping/restoration. All progress and transition motion must honor `prefers-reduced-motion` with a non-animated fallback.
+Body and placeholder text must reach ≥4.5:1 and large text ≥3:1. Known debt to fix: pending phase labels (`.phase-step`) and quickstart source labels (`.quickstart-source`) in `src/web/styles.ts` use `ink-subtle` (`#6e7681`), which is below 4.5:1 on both `canvas` and `surface`; `DESIGN.md` reserves that color for disabled text. Every interactive control needs a visible focus ring and full keyboard operability, and the modal must keep trapping and restoring focus. All progress and transition motion must honor `prefers-reduced-motion` with a non-animated fallback.
