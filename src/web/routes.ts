@@ -1,6 +1,6 @@
 import type { Application, Request, Response } from "express";
 import { EventEmitter } from "events";
-import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "fs/promises";
 import { basename, dirname, join, posix, resolve } from "path";

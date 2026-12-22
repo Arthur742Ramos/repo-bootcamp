@@ -583,12 +583,24 @@ export async function cloneRepo(
     if (isTimeout) {
       return `Failed to clone repository: git clone timed out after ${CLONE_TIMEOUT_MS / 1000}s`;
     }
-    const stderr =
-      typeof execError.stderr === "string" ? execError.stderr.trim().split(/\r?\n/, 1)[0] : "";
+    // git prints "Cloning into '...'" first, so the reason is the line it marks.
+    const stderrLines =
+      typeof execError.stderr === "string"
+        ? execError.stderr
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line && !/^Cloning into /.test(line))
+        : [];
+    const stderr = stderrLines.find((line) => /^(?:fatal|error):/i.test(line)) ?? stderrLines[0];
     if (execError.code !== undefined) {
       const signalSuffix = execError.signal ? ` (signal: ${execError.signal})` : "";
       const stderrSuffix = stderr ? `: ${stderr}` : "";
-      return `Failed to clone repository: git clone exited with code ${String(execError.code)}${signalSuffix}${stderrSuffix}`;
+      // A host answers the same way for a misspelled and a private repository.
+      const accessHint =
+        !allowAuth && /could not read Username|Authentication failed/i.test(stderr ?? "")
+          ? ". Check the repository address; if it is private, add --auth"
+          : "";
+      return `Failed to clone repository: git clone exited with code ${String(execError.code)}${signalSuffix}${stderrSuffix}${accessHint}`;
     }
     return `Failed to clone repository: ${error.message}`;
   };

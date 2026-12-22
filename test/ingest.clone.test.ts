@@ -98,6 +98,45 @@ describe("cloneRepo error boundaries", () => {
     );
   });
 
+  it("reports git's reason instead of its progress line", async () => {
+    const cloneError = Object.assign(new Error("clone failed"), {
+      code: 128,
+      stderr:
+        "Cloning into '/tmp/owner__repo-abc'...\nwarning: Could not find remote branch nope to clone.\nfatal: Remote branch nope not found in upstream origin\n",
+    });
+    mockExecFile.mockImplementation(
+      (_cmd: unknown, _args: unknown, optsOrCb: unknown, maybeCb?: unknown) => {
+        invokeExecCallback(optsOrCb, maybeCb, cloneError);
+        return {} as never;
+      }
+    );
+
+    await expect(cloneRepo(makeRepoInfo(), targetDir)).rejects.toThrow(
+      /^Failed to clone repository: git clone exited with code 128: fatal: Remote branch nope not found in upstream origin$/
+    );
+  });
+
+  it("suggests --auth when the host asks for a sign-in, unless it was given", async () => {
+    const cloneError = Object.assign(new Error("clone failed"), {
+      code: 128,
+      stderr:
+        "Cloning into '/tmp/owner__repo-abc'...\nfatal: could not read Username for 'https://github.com': terminal prompts disabled\n",
+    });
+    mockExecFile.mockImplementation(
+      (_cmd: unknown, _args: unknown, optsOrCb: unknown, maybeCb?: unknown) => {
+        invokeExecCallback(optsOrCb, maybeCb, cloneError);
+        return {} as never;
+      }
+    );
+
+    await expect(cloneRepo(makeRepoInfo(), targetDir)).rejects.toThrow(
+      "Check the repository address; if it is private, add --auth"
+    );
+    await expect(
+      cloneRepo(makeRepoInfo(), targetDir, undefined, false, { allowAuth: true })
+    ).rejects.not.toThrow("add --auth");
+  });
+
   it("uses metadata-specific boundary when post-clone git reads fail", async () => {
     const metadataError = new Error("rev-parse failed");
     mockExecFile

@@ -53,7 +53,7 @@ import type { OutputFormat } from "./formatter.js";
 import type { BootcampOptions, StylePack } from "./types.js";
 import { startServer } from "./web/server.js";
 import { startMcpServer } from "./mcp.js";
-import { getFlagValue, hasFlag } from "./utils.js";
+import { expandCollidingShortOptions, getErrorMessage, getFlagValue, hasFlag } from "./utils.js";
 import pkg from "../package.json" with { type: "json" };
 import { DEFAULT_MAX_FILES } from "./scan-limits.js";
 
@@ -251,7 +251,7 @@ interface TasksActionOptions {
 
 interface WebActionOptions {
   [key: string]: unknown;
-  port?: string;
+  port?: number;
   host?: string;
   reuseCheckout?: boolean;
 }
@@ -338,6 +338,14 @@ function parsePositiveCount(value: string): number {
     throw new InvalidArgumentError("Expected a positive safe integer.");
   }
   return limit;
+}
+
+function parsePort(value: string): number {
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || port > 65535) {
+    throw new InvalidArgumentError("Expected a port number from 0 to 65535.");
+  }
+  return port;
 }
 
 function getReportMaxFiles(options: { maxFiles?: number }): number {
@@ -546,7 +554,9 @@ program
   .description(
     "Turn any public GitHub/GitLab/Bitbucket repository into a Day 1 onboarding kit using Microsoft Copilot SDK"
   )
-  .version(VERSION);
+  .version(VERSION)
+  // Commander drops its own help command once the root takes an argument.
+  .helpCommand(true);
 
 program
   .argument("<repo-url>", "Repository URL (GitHub/GitLab/Bitbucket) or local path with --no-clone")
@@ -797,7 +807,7 @@ program
   .command("web")
   .alias("serve")
   .description("Start local web demo server")
-  .option("-p, --port <port>", "Port to listen on", "3000")
+  .option("-p, --port <port>", "Port to listen on", parsePort, 3000)
   .option(
     "--host <addr>",
     "Address to bind (default: 127.0.0.1; use 0.0.0.0 to expose on your network)"
@@ -808,7 +818,7 @@ program
   )
   .action((rawOpts) => {
     const opts = getActionOptions<WebActionOptions>(rawOpts as Command | WebActionOptions);
-    const port = parseInt(opts.port || "3000", 10);
+    const port = opts.port ?? 3000;
     if (opts.reuseCheckout) {
       startServer(port, opts.host, { reuseAskCheckout: true });
     } else {
@@ -1387,7 +1397,15 @@ const isCliEntry = (() => {
 })();
 
 if (isCliEntry) {
-  program.parse();
+  program
+    .parseAsync(expandCollidingShortOptions(process.argv.slice(2), program), { from: "user" })
+    .catch((error: unknown) => {
+      // Commands report the failures they expect. Anything else still gets one
+      // readable line; the stack is only useful when debugging bootcamp itself.
+      console.error(chalk.red(getErrorMessage(error)));
+      if (process.env.DEBUG) console.error(error);
+      process.exit(1);
+    });
 }
 
 export { program };
