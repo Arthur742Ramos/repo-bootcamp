@@ -144,6 +144,24 @@ describe("bootcamp CLI --quiet", () => {
     expect(writtenFiles).toEqual(expect.arrayContaining(["BOOTCAMP.md", "repo_facts.json"]));
   }, 90_000);
 
+  it("fails when --compare cannot be made, and keeps the warning off stdout", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-quiet-e2e-"));
+    tempDirs.push(tempDir);
+    const repoPath = await createFixtureRepo(tempDir);
+    const outputDir = join(tempDir, "output");
+
+    const result = await runCli(
+      [repoPath, "--no-clone", "--no-ai", "-q", "--compare", "v9.9.9", "-o", outputDir],
+      { NODE_ENV: "test", NO_COLOR: "1" }
+    );
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.trim()).toBe(outputDir);
+    expect(result.stderr).toContain("written without the DIFF.md that --compare asked for");
+    expect(result.stderr).toContain('Cannot compare with "v9.9.9"');
+    expect(await readdir(outputDir)).toContain("BOOTCAMP.md");
+  }, 90_000);
+
   it("rejects --quiet combined with --verbose", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-quiet-e2e-"));
     tempDirs.push(tempDir);

@@ -46,6 +46,7 @@ interface GenerationResult {
   deps: Awaited<ReturnType<typeof prepareOutputDocuments>>["deps"];
   metrics: Awaited<ReturnType<typeof prepareOutputDocuments>>["metrics"];
   health: Awaited<ReturnType<typeof prepareOutputDocuments>>["health"];
+  compareError?: string;
 }
 
 interface GenerateOutputsParams {
@@ -149,6 +150,7 @@ async function generateOutputs({
     metrics,
     health,
     outputTargets,
+    compareError,
   } = await prepareOutputDocuments({
     repoPath,
     repositoryRoot,
@@ -181,6 +183,7 @@ async function generateOutputs({
     deps,
     metrics,
     health,
+    ...(compareError ? { compareError } : {}),
   };
 }
 
@@ -344,9 +347,12 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       repoPath = repoSource.path;
       progress.succeed(`Using local repository: ${repoPath}`);
     } else {
+      // A comparison needs the other ref and the history between them, which a
+      // shallow clone never has.
+      const fullClone = options.compare ? true : options.fullClone;
       repoPath = options.auth
-        ? await cloneRepository(repoInfo, options.branch, options.fullClone, { allowAuth: true })
-        : await cloneRepository(repoInfo, options.branch, options.fullClone);
+        ? await cloneRepository(repoInfo, options.branch, fullClone, { allowAuth: true })
+        : await cloneRepository(repoInfo, options.branch, fullClone);
       progress.succeed(`Cloned ${repoInfo.fullName} (branch: ${repoInfo.branch})`);
     }
     runStats.cloneTime = Date.now() - cloneStart;
@@ -459,6 +465,7 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
   }
 
   let emittedFiles: string[] = [];
+  let compareError: string | undefined;
   const generateStart = Date.now();
   progress.startPhase("generate", options.jsonOnly ? "JSON only" : "Writing selected documents");
   try {
@@ -477,6 +484,7 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
     });
 
     const { security, radar, deps, metrics, health } = generation;
+    compareError = generation.compareError;
 
     const manifest = createAnalysisManifest({
       repoInfo,
@@ -640,6 +648,12 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
     console.log();
   }
 
+  if (compareError) {
+    console.error(
+      chalk.red(`The kit was written without the DIFF.md that --compare asked for. ${compareError}`)
+    );
+  }
+
   if (options.watch) {
     const watchHandle = startWatch(repoPath, {
       intervalSeconds: options.watchInterval || 30,
@@ -751,6 +765,6 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       }
     }
   } else {
-    process.exit(0);
+    process.exit(compareError ? 1 : 0);
   }
 }

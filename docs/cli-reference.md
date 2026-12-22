@@ -60,6 +60,10 @@ bootcamp https://github.com/owner/repo --compare v1.0.0
 # See what changed for onboarding (new deps, env vars, commands)
 ```
 
+For a repository URL, `--compare` clones the full history, because a shallow clone
+has neither the other ref nor the commits between them. If the comparison cannot be
+made, the rest of the kit is still written and the command exits with an error.
+
 ### PR Diff Mode
 
 Diff guidance compares the common ancestor of the requested refs with the head, so files,

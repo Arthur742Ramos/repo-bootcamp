@@ -1,7 +1,7 @@
 import { execFileSync } from "child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, join } from "path";
 import { pathToFileURL } from "url";
 import { afterEach, describe, expect, it } from "vitest";
 import { analyzeDiff, getChangedFiles } from "../src/diff.js";
@@ -67,6 +67,43 @@ describe("shared Diff comparison baseline", () => {
       removed: [],
       modified: ["README.md"],
     });
+  });
+
+  it("finds a branch that a clone only has on origin", async () => {
+    const { dir } = await history();
+    await writeFile(join(dir, "README.md"), "# Changed\n");
+    git(dir, ["commit", "--no-gpg-sign", "-am", "feature change"]);
+    const clone = join(dir, "..", `${basename(dir)}-clone`);
+    dirs.push(clone);
+    git(dir, ["clone", "--quiet", "--branch", "feature", pathToFileURL(dir).href, clone]);
+    const diff = await analyzeDiff(clone, "main");
+    expect(diff.baseRef).toBe("main");
+    expect(diff.filesModified).toEqual(["README.md"]);
+  });
+
+  it("names a ref that does not exist", async () => {
+    const { dir } = await history();
+    await expect(analyzeDiff(dir, "v9.9.9")).rejects.toThrow(
+      'Cannot compare with "v9.9.9": no branch, tag or commit with that name was found'
+    );
+  });
+
+  it("reports an export as removed only when the name is gone", async () => {
+    const { dir, ancestor } = await history();
+    await writeFile(
+      join(dir, "src/index.ts"),
+      "export const kept = 1;\nexport function changed(a: string) {}\nexport class Listed {}\nexport async function gone() {}\n"
+    );
+    git(dir, ["commit", "--no-gpg-sign", "-am", "exports"]);
+    const base = git(dir, ["rev-parse", "HEAD"]);
+    await writeFile(
+      join(dir, "src/index.ts"),
+      "export const kept = 1;\nexport function changed(\n  a: string,\n  b: number\n) {}\nclass Inner {}\nexport { Inner as Listed };\n"
+    );
+    git(dir, ["commit", "--no-gpg-sign", "-am", "change exports"]);
+    expect(ancestor).not.toBe(base);
+    const diff = await analyzeDiff(dir, base);
+    expect(diff.onboardingDeltas.breakingChanges).toEqual(["Removed export: gone in src/index.ts"]);
   });
 
   it("reports feature package/version changes from the same ancestor as files and code", async () => {

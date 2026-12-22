@@ -298,6 +298,40 @@ describe("runMainCommand --no-clone behavior", () => {
     expect(cleanupRepository).toHaveBeenCalledWith("/tmp/remote-clone");
   });
 
+  it.each([
+    { compare: "v1.0.0", expected: true },
+    { compare: undefined, expected: undefined },
+  ])("clones the history that --compare $compare needs", async ({ compare, expected }) => {
+    vi.resetModules();
+    const cloneRepository = vi.fn().mockRejectedValue(new Error("stop after clone"));
+    vi.doMock("../src/services/clone-service.js", () => ({
+      cloneRepository,
+      cleanupRepository: vi.fn(),
+      scanRepositoryFiles: vi.fn(),
+    }));
+
+    const { runMainCommand } = await import("../src/commands/main-command.js");
+    vi.spyOn(process, "exit").mockImplementation((code?: string | number | null) => {
+      throw new Error(`EXIT_${code ?? 0}`);
+    });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      runMainCommand("https://github.com/test/repo", {
+        ...BASE_OPTIONS,
+        noClone: false,
+        ...(compare ? { compare } : {}),
+      })
+    ).rejects.toThrow("EXIT_1");
+
+    expect(cloneRepository).toHaveBeenCalledWith(
+      expect.objectContaining({ fullName: "test/repo" }),
+      "",
+      expected
+    );
+  });
+
   it("cleans up a remote clone when analysis fails", async () => {
     vi.resetModules();
     const cloneRepository = vi.fn().mockResolvedValue("/tmp/remote-analysis-failure");

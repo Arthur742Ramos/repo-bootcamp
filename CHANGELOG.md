@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ignore framework and build config files in tests, examples, playgrounds, and templates when detecting a repository's stack.
 - List files in the same order on every filesystem, so a scan that stops at its limit gives the same result for the same commit.
 - Draw component diagrams from the imports found between components, and leave them out when there are none, instead of chaining components in listing order.
+- Make `--compare` work on repository URLs, name a ref that does not exist, and exit with an error when `DIFF.md` could not be written; stop comparisons from calling an export removed when only its signature changed.
 - Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
 
 ## [2.1.0] - 2026-12-16
