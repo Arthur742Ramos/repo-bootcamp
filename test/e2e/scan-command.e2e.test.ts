@@ -6,6 +6,7 @@ import { join, resolve } from "path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runCli } from "./helpers.js";
+import { DEFAULT_MAX_FILES } from "../../src/scan-limits.js";
 import { packageFacts } from "../helpers/package-scope.js";
 
 async function createRepo(baseDir: string, files: Record<string, string>): Promise<string> {
@@ -114,7 +115,7 @@ describe("scan command", () => {
     const repoPath = await createRepo(tempDir, FILES);
 
     for (const [args, limit] of [
-      [["scan", repoPath], 500],
+      [["scan", repoPath], DEFAULT_MAX_FILES],
       [["scan", repoPath, "-m3"], 3],
       [["scan", repoPath, "-m2", "--max-files=4"], 4],
       [["--max-files=4", "scan", repoPath, "-m2"], 2],
