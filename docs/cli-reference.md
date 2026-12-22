@@ -436,7 +436,7 @@ bootcamp impact ./my-repo src/auth/session.ts --json
 For a specific file it lists what it imports, what imports it, and the
 transitively affected files, tests, and docs. With no file it summarizes
 the top key files (use `--top <n>` to widen).
-If the scan exceeds `--max-files` (default 500, counting files and
+If the scan exceeds `--max-files` (default 50,000, counting files and
 directories), the report is partial. JSON reports expose this as
 `scanTruncated`. Raise `--max-files` to include more of the repository.
 
@@ -457,7 +457,7 @@ Surfaces the **load-bearing core** (modules with the highest fan-in — the
 best place to start reading), the **orchestrator hubs** (highest fan-out),
 and **possibly-orphaned** modules (isolated in the import graph — candidate
 dead code). Use `--top <n>` to widen each section.
-If the scan exceeds `--max-files` (default 500, counting files and directories),
+If the scan exceeds `--max-files` (default 50,000, counting files and directories),
 the rankings cover only the scanned entries and orphan assessment is skipped.
 In JSON, `scanTruncated: true` means `orphans: []` was not assessed. Raise
 `--max-files` for a complete report.
@@ -487,7 +487,7 @@ import graph as `coupling` and `IMPACT.md`. Each cycle is shown as a ring
 (`a.ts → b.ts → a.ts`). Test files are excluded. Circular imports are a
 common source of fragile load order and hard-to-test modules, so `--check`
 makes a useful CI guardrail. If the scan finds more entries than `--max-files`
-(default 500, counting directories as well as files), the report is partial
+(default 50,000, counting directories as well as files), the report is partial
 and `--check` exits 1 even if no cycles were found. JSON reports expose this
 as `scanTruncated`. Raise `--max-files` and rerun the check.
 
@@ -874,7 +874,7 @@ as legacy and regenerated on the next run.
 
 ## CLI Options
 
-Repository scanning stops directory traversal and file metadata reads when `--max-files` is reached. Excluded dependency trees are pruned, and symbolic links and special filesystem entries are skipped. Exclude patterns support glob, extglob, and brace syntax. Expansion has a 10,000-alternative ceiling and a pattern-dependent memory budget; exceeding either produces an error instead of silently dropping exclusions.
+Repository scanning lists each directory in name order on every filesystem and stops directory traversal and file metadata reads when `--max-files` is reached. Excluded dependency trees are pruned, and symbolic links and special filesystem entries are skipped. Exclude patterns support glob, extglob, and brace syntax. Expansion has a 10,000-alternative ceiling and a pattern-dependent memory budget; exceeding either produces an error instead of silently dropping exclusions.
 
 Use `--subdir packages/app` to analyze a package within a repository. Documentation, workflows, source evidence, dependencies, and runnable task definitions are read from that selected directory; reported file paths remain relative to it. AI file tools, extended analysis, plugins, interactive sessions, and watch regeneration use that directory too. The path must stay inside the repository.
 
@@ -893,7 +893,7 @@ A manager-only exception applies when the explicitly supplied outer repository d
 | `-a, --audience <type>`       | Target: all, backend, frontend, sre                                                    | `all`               |
 | `-o, --output <dir>`          | Output directory                                                                       | `./bootcamp-{repo}` |
 | `--format <format>`           | Output format: markdown, html, pdf                                                     | `markdown`          |
-| `-m, --max-files <n>`         | Maximum files to scan                                                                  | `200`               |
+| `-m, --max-files <n>`         | Maximum files and directories to scan; a kit that hits the limit is marked partial     | `50000`             |
 | `--subdir <path>`             | Scope file scanning and onboarding evidence to a repository directory                  | repository root     |
 | `--model <model>`             | Override model selection                                                               | auto                |
 | `-s, --style <style>`         | Output style: corporate, startup, oss, academic, minimal                               | `oss`               |

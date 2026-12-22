@@ -1,4 +1,5 @@
 import type { MockInstance } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type { TechRadar } from "../src/types.js";
@@ -97,9 +98,11 @@ describe("runRadarCommand", () => {
 
   it("scans once, builds the radar, prints a report, and cleans up", async () => {
     await runRadarCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledExactlyOnceWith("/tmp/cloned-repo", 500, {
-      probeTruncation: true,
-    });
+    expect(scanMock).toHaveBeenCalledExactlyOnceWith(
+      "/tmp/cloned-repo",
+      DEFAULT_MAX_FILES,
+      undefined
+    );
     expect(generateTechRadarMock).toHaveBeenCalled();
     const printed = logSpy.mock.calls.map((c) => String(c[0])).join("\n");
     expect(printed).toContain("Tech Radar");

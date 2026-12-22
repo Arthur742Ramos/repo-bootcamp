@@ -28,6 +28,8 @@ import { SKIP_DIRS, isPathInsideDir } from "../utils.js";
 import { walkRepositoryFiles } from "../scan-walk.js";
 import { searchKit } from "./kit-search.js";
 import { createZipArchive } from "./zip.js";
+import { describePartialScan } from "../partial-scan.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /**
  * Progress event for SSE
@@ -331,9 +333,7 @@ function generateJobId(): string {
 // spread verbatim: only known fields are read, enums are checked against their
 // allowlists, maxFiles is clamped to a sane range, and resource-amplifying
 // levers (fullClone) are forced off. Unknown keys (e.g. model) are dropped.
-const WEB_DEFAULT_MAX_FILES = 200;
 const WEB_MIN_MAX_FILES = 1;
-const WEB_MAX_MAX_FILES = 1000;
 
 const VALID_WEB_FOCUS: readonly BootcampOptions["focus"][] = [
   "onboarding",
@@ -358,9 +358,9 @@ function pickAllowedValue<T extends string>(value: unknown, allowed: readonly T[
 function clampMaxFiles(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    return WEB_DEFAULT_MAX_FILES;
+    return DEFAULT_MAX_FILES;
   }
-  return Math.min(Math.max(Math.floor(parsed), WEB_MIN_MAX_FILES), WEB_MAX_MAX_FILES);
+  return Math.min(Math.max(Math.floor(parsed), WEB_MIN_MAX_FILES), DEFAULT_MAX_FILES);
 }
 
 function buildWebOptions(options: Record<string, unknown>): BootcampOptions {
@@ -451,6 +451,10 @@ async function runAnalysis(job: AnalysisJob, options: BootcampOptions): Promise<
     const analysisRepoPath = fullOptions.subdir ? resolve(repoPath, fullOptions.subdir) : repoPath;
     assertJobActive(job);
     emit({ type: "progress", message: `Scanned ${scanResult.files.length} files` });
+    const partialReason = describePartialScan(scanResult, fullOptions.maxFiles);
+    if (partialReason) {
+      emit({ type: "progress", message: `This kit will be partial. ${partialReason}` });
+    }
     emit({ type: "progress", message: `Stack: ${scanResult.stack.languages.join(", ")}` });
 
     // Analyze with Copilot

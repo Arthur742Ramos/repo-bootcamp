@@ -10,6 +10,7 @@ import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Options accepted by the `bootcamp health` command. */
 export interface HealthCommandOptions {
@@ -107,12 +108,9 @@ export async function runHealthCommand(repoUrl: string, opts: HealthCommandOptio
   const minScore = finiteOr(opts.minScore, 70);
 
   await withResolvedRepo(repoUrl, opts, "Health analysis failed", async (repoSource) => {
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
     const { scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
-      probeTruncation: true,
-      ...scanOpts,
-    });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, scanOpts);
     const scanTruncated = scan.scanTruncated === true;
     const health = computeRepoHealth(scan);
     const filesScanned = scan.files.length;

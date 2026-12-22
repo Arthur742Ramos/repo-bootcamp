@@ -706,6 +706,14 @@ const CONFIG_PATTERNS: Record<
 );
 
 /**
+ * Config files in tests, examples, playgrounds, and project templates describe
+ * those samples, not the repository: `template-svelte/svelte.config.js` in
+ * Vite's scaffolding tool does not make Vite a SvelteKit project.
+ */
+const SAMPLE_TREE =
+  /(?:^|\/)(?:tests?|__tests__|e2e|fixtures?|__fixtures__|examples?|samples?|demos?|playgrounds?|templates?(?:-[^/]*)?|benchmarks?)\//i;
+
+/**
  * Detect stack from file patterns
  */
 function detectStack(files: FileInfo[]): StackInfo {
@@ -734,11 +742,13 @@ function detectStack(files: FileInfo[]): StackInfo {
   // NOTE: Frameworks like React, Express, Flask are NOT detected by file path patterns
   // as that causes false positives. They should be detected via dependency analysis (deps.ts).
   // Only config files that definitively indicate framework usage are listed here.
+  const projectPaths = filePaths.filter((p) => !SAMPLE_TREE.test(p));
+  const projectNames = new Set(projectPaths.map((p) => basename(p)));
   for (const [name, { file, type }] of Object.entries(CONFIG_PATTERNS)) {
     const matches =
       typeof file === "string"
-        ? (type === "pm" ? filePathSet : fileNameSet).has(file)
-        : filePaths.some((p) => file.test(p));
+        ? (type === "pm" ? filePathSet : projectNames).has(file)
+        : projectPaths.some((p) => file.test(p));
 
     if (matches) {
       // Normalize framework names by removing variant suffixes like (mjs), (ts), etc.
@@ -1242,13 +1252,12 @@ export async function scanRepo(
   options: {
     exclude?: string[];
     subdir?: string;
-    probeTruncation?: boolean;
     onWalkError?: (path: string, error: NodeJS.ErrnoException) => void;
   } = {}
 ): Promise<ScanResult> {
-  // Strip the lookahead entry before deriving any evidence, not just before reporting.
-  const scanLimit =
-    options.probeTruncation && Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles + 1 : maxFiles;
+  // Always look one entry past the limit, so every caller can tell an exact fit
+  // from a partial scan. Strip that entry before deriving any evidence.
+  const scanLimit = Number.isInteger(maxFiles) && maxFiles > 0 ? maxFiles + 1 : maxFiles;
   let scanWalkIncomplete = false;
   const scanned = await scanDirectory(repoPath, scanLimit, {
     ...options,
@@ -1332,7 +1341,7 @@ export async function scanRepo(
 
   return {
     files,
-    ...(options.probeTruncation ? { scanTruncated } : {}),
+    scanTruncated,
     ...(scanWalkIncomplete ? { scanWalkIncomplete: true } : {}),
     stack,
     monorepo,

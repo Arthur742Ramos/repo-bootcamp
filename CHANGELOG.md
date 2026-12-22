@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Changed
+
+- Scan up to 50,000 files and directories by default everywhere: kits (previously 200), reports, MCP tools and the GitHub Action (500), `ask` (200), and the web demo (200, at most 1,000). Baselines saved with the old default must be regenerated.
+
+### Fixed
+
+- Mark a kit as partial, in its documents, its manifest, and on stderr, when the scan hit `--max-files` or could not read part of the repository.
+- Ignore framework and build config files in tests, examples, playgrounds, and templates when detecting a repository's stack.
+- List files in the same order on every filesystem, so a scan that stops at its limit gives the same result for the same commit.
 
 ## [2.1.0] - 2026-12-16
 

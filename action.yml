@@ -18,9 +18,9 @@ inputs:
     required: false
     default: "70"
   max-files:
-    description: "Maximum files to scan"
+    description: "Maximum files and directories to scan"
     required: false
-    default: "500"
+    default: "50000"
   check:
     description: "Fail the step when any headline score falls below min-score or the scan is partial"
     required: false

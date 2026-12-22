@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 import { WEB_STYLES } from "./styles.js";
 
 function escapeHtmlAttribute(value: string): string {
@@ -118,7 +119,7 @@ export function getIndexHtml(nonce?: string): string {
           </div>
           <div class="option-field">
             <label for="maxFiles">Scan limit</label>
-            <input id="maxFiles" type="number" min="1" max="1000" step="1" value="200" inputmode="numeric" />
+            <input id="maxFiles" type="number" min="1" max="${DEFAULT_MAX_FILES}" step="1" value="${DEFAULT_MAX_FILES}" inputmode="numeric" />
           </div>
           <div class="option-field package-directory">
             <label for="subdir">Package directory (optional)</label>

@@ -12,6 +12,7 @@ import {
 import { scanRepositoryFiles } from "../services/clone-service.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Output formats accepted by `bootcamp security`. */
 export type SecurityOutputFormat = "text" | "json" | "sarif";
@@ -161,12 +162,9 @@ export async function runSecurityCommand(
     { ...opts, json: machineOutput },
     "Security analysis failed",
     async (repoSource) => {
-      const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+      const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
       const { scanRoot, subdir, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
-      const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
-        probeTruncation: true,
-        ...scanOpts,
-      });
+      const scan = await scanRepositoryFiles(repoSource.path, maxFiles, scanOpts);
       const scanTruncated = scan.scanTruncated === true;
       const scanWalkIncomplete = scan.scanWalkIncomplete === true;
       const packageJson = await readContainedFile(scanRoot, "package.json")

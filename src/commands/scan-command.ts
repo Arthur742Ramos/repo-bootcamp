@@ -21,6 +21,7 @@ import type { RepoProvider, TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Options accepted by the `bootcamp scan` command. */
 export interface ScanCommandOptions {
@@ -196,7 +197,7 @@ function printReport(
  */
 export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions): Promise<void> {
   const minScore = finiteOr(opts.minScore, 70);
-  const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+  const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
   const format = opts.format ?? (opts.json ? "json" : "text");
   const machineOutput = format === "json" || format === "sarif";
   const normalizedScope = { subdir: opts.subdir, exclude: opts.exclude };
@@ -264,10 +265,7 @@ export async function runScanCommand(repoUrl: string, opts: ScanCommandOptions):
     "Scan failed",
     async (repoSource) => {
       const { scanRoot, subdir, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
-      const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
-        probeTruncation: true,
-        ...scanOpts,
-      });
+      const scan = await scanRepositoryFiles(repoSource.path, maxFiles, scanOpts);
       const scanTruncated = scan.scanTruncated === true;
       const scanWalkIncomplete = scan.scanWalkIncomplete === true;
       // Either way some eligible files were not analyzed, so scores are partial.

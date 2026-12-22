@@ -1,3 +1,4 @@
+import type { Dirent } from "fs";
 import { lstat, opendir } from "fs/promises";
 import { join, posix, sep } from "path";
 import { expand } from "brace-expansion";
@@ -106,10 +107,18 @@ function reportEntryError(
   if (onError) onError(path, failure);
 }
 
+/** Code-unit name comparison, independent of locale and filesystem. */
+function compareNames(a: { name: string }, b: { name: string }): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
 /**
- * Walk one directory at a time, retaining at most maxFiles entries. Native
- * directory iteration closes its handle on exhaustion, failure, or early return;
- * queued directories are never opened after the limit has been reached.
+ * Walk one directory at a time, retaining at most maxFiles entries. Each
+ * listing is sorted before use because directories are returned in an order
+ * that depends on the filesystem, and a walk that stops at its limit must keep
+ * the same files for the same commit everywhere. Native directory iteration
+ * closes its handle on exhaustion or failure; entries past the limit are never
+ * inspected and queued directories are never opened after it is reached.
  */
 export async function walkRepositoryFiles(
   scanRoot: string,
@@ -131,52 +140,56 @@ export async function walkRepositoryFiles(
       if (onError) onError(directoryPath, error as NodeJS.ErrnoException);
       continue; // unreadable/deleted directories contribute no entries
     }
+    const entries: Dirent[] = [];
     try {
-      for await (const entry of directory) {
-        if (entry.isSymbolicLink()) continue;
-        const path = directoryPath ? `${directoryPath}/${entry.name}` : entry.name;
-        const isDirectory = entry.isDirectory();
-        const absolutePath = join(scanRoot, path).split(sep).join("/");
-        const excluded = ignores.some(({ matcher, absolute, subtree }) => {
-          const subject = absolute ? absolutePath : path;
-          return matcher(subject) || ((isDirectory || subtree) && matcher(`${subject}/`));
-        });
-        const pruned =
-          isDirectory &&
-          ignores.some(({ matcher, absolute, subtree, prune }) => {
-            const subject = absolute ? absolutePath : path;
-            return prune && (matcher(subject) || (subtree && matcher(`${subject}/`)));
-          });
-        if (isDirectory && !pruned) {
-          try {
-            // Older Windows Dirents can report junctions as directories. Validate
-            // before retaining an entry as well as before opening queued trees.
-            if (!(await lstat(join(scanRoot, path))).isDirectory()) continue;
-          } catch (error) {
-            reportEntryError(path, error, onError);
-            continue;
-          }
-          pending.push(path);
-        }
-        if (excluded) continue;
-        let size = 0;
-        if (!isDirectory) {
-          try {
-            const metadata = await lstat(join(scanRoot, path));
-            if (!metadata.isFile()) continue;
-            size = metadata.size;
-          } catch (error) {
-            reportEntryError(path, error, onError);
-            continue;
-          }
-        }
-        files.push({ path, size, isDirectory });
-        if (files.length >= maxFiles) return files;
-      }
+      for await (const entry of directory) entries.push(entry);
     } catch (error) {
       if (!(error as NodeJS.ErrnoException).code) throw error;
+      // A read failure closes this iterator. Keep what was already listed and
+      // leave other queued trees usable.
       if (onError) onError(directoryPath, error as NodeJS.ErrnoException);
-      // A read failure closes this iterator and leaves other queued trees usable.
+    }
+    entries.sort(compareNames);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const path = directoryPath ? `${directoryPath}/${entry.name}` : entry.name;
+      const isDirectory = entry.isDirectory();
+      const absolutePath = join(scanRoot, path).split(sep).join("/");
+      const excluded = ignores.some(({ matcher, absolute, subtree }) => {
+        const subject = absolute ? absolutePath : path;
+        return matcher(subject) || ((isDirectory || subtree) && matcher(`${subject}/`));
+      });
+      const pruned =
+        isDirectory &&
+        ignores.some(({ matcher, absolute, subtree, prune }) => {
+          const subject = absolute ? absolutePath : path;
+          return prune && (matcher(subject) || (subtree && matcher(`${subject}/`)));
+        });
+      if (isDirectory && !pruned) {
+        try {
+          // Older Windows Dirents can report junctions as directories. Validate
+          // before retaining an entry as well as before opening queued trees.
+          if (!(await lstat(join(scanRoot, path))).isDirectory()) continue;
+        } catch (error) {
+          reportEntryError(path, error, onError);
+          continue;
+        }
+        pending.push(path);
+      }
+      if (excluded) continue;
+      let size = 0;
+      if (!isDirectory) {
+        try {
+          const metadata = await lstat(join(scanRoot, path));
+          if (!metadata.isFile()) continue;
+          size = metadata.size;
+        } catch (error) {
+          reportEntryError(path, error, onError);
+          continue;
+        }
+      }
+      files.push({ path, size, isDirectory });
+      if (files.length >= maxFiles) return files;
     }
   }
   return files;

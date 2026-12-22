@@ -1,4 +1,5 @@
 import { getHeadingAnchor } from "../../heading-anchors.js";
+import { DEFAULT_MAX_FILES } from "../../scan-limits.js";
 import { renderMermaidFigure } from "./mermaid-renderer.js";
 
 type ValidationField = "subdir" | "repoUrl";
@@ -419,7 +420,7 @@ function getRunOptions(): Required<RunOptions> {
     subdir: inputById("subdir").value.trim(),
     focus: selectById("focus").value,
     audience: selectById("audience").value,
-    maxFiles: Number.isFinite(maxFiles) && maxFiles > 0 ? maxFiles : 200,
+    maxFiles: Number.isFinite(maxFiles) && maxFiles > 0 ? maxFiles : DEFAULT_MAX_FILES,
     format: "markdown",
   };
 }
@@ -446,8 +447,8 @@ function restoreRunOptions(job: Record<string, unknown>): void {
   const maxFiles = Number(options.maxFiles);
   inputById("maxFiles").value = String(
     Number.isFinite(maxFiles) && maxFiles > 0
-      ? Math.min(1000, Math.max(1, Math.floor(maxFiles)))
-      : 200
+      ? Math.min(DEFAULT_MAX_FILES, Math.max(1, Math.floor(maxFiles)))
+      : DEFAULT_MAX_FILES
   );
   currentRunOptions = getRunOptions();
 }
@@ -1893,7 +1894,7 @@ function buildCliCommand(): string {
     parts.push("--focus", currentRunOptions.focus);
   if (currentRunOptions.audience && currentRunOptions.audience !== "all")
     parts.push("--audience", currentRunOptions.audience);
-  if (currentRunOptions.maxFiles && currentRunOptions.maxFiles !== 200)
+  if (currentRunOptions.maxFiles && currentRunOptions.maxFiles !== DEFAULT_MAX_FILES)
     parts.push("--max-files", String(currentRunOptions.maxFiles));
   return parts.join(" ");
 }

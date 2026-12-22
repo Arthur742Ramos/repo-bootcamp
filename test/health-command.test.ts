@@ -1,4 +1,5 @@
 import type { MockInstance } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("chalk", () => {
@@ -99,7 +100,7 @@ describe("runHealthCommand", () => {
 
   it("scans the repo, computes health, prints a report, and cleans up", async () => {
     await runHealthCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", DEFAULT_MAX_FILES, undefined);
     expect(computeRepoHealthMock).toHaveBeenCalled();
     expect(mockCleanup).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalled();
@@ -112,7 +113,7 @@ describe("runHealthCommand", () => {
     await expect(
       runHealthCommand("https://github.com/test/repo", { check: true, maxFiles: 1, json: true })
     ).rejects.toThrow("process.exit");
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 1, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 1, undefined);
     expect(computeRepoHealthMock).toHaveBeenCalledWith(scan);
     expect(JSON.parse(String(logSpy.mock.calls[0][0]))).toMatchObject({
       scanTruncated: true,

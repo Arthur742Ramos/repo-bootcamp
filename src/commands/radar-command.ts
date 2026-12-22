@@ -8,6 +8,7 @@ import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { RepoProvider, TechRadar } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Options accepted by the `bootcamp radar` command. */
 export interface RadarCommandOptions {
@@ -95,12 +96,9 @@ export async function runRadarCommand(repoUrl: string, opts: RadarCommandOptions
   const maxRisk = finiteOr(opts.maxRisk, 50);
 
   await withResolvedRepo(repoUrl, opts, "Radar analysis failed", async (repoSource) => {
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
     const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
-      probeTruncation: true,
-      ...scanOpts,
-    });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, scanOpts);
     const scanTruncated = scan.scanTruncated === true;
     const packageJson = await readContainedFile(scanRoot, "package.json")
       .then((content) => JSON.parse(content) as Record<string, unknown>)

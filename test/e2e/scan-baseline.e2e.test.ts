@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { DEFAULT_MAX_FILES } from "../../src/scan-limits.js";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -40,7 +41,7 @@ describe("scan baseline CLI", () => {
     expect(report.metadata).toEqual({
       schemaVersion: 2,
       analyzerVersion: pkg.version,
-      maxFiles: 500,
+      maxFiles: DEFAULT_MAX_FILES,
       scope: { exclude: [] },
     });
     const result = await runCli([

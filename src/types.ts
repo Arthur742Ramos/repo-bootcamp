@@ -358,7 +358,7 @@ export interface FileInfo {
 /** Complete scan results including files, stack info, and key contents. */
 export interface ScanResult {
   files: FileInfo[];
-  /** True when the opt-in scan cap probe found another entry. */
+  /** True when the scan stopped at its limit with entries left over. */
   scanTruncated?: boolean;
   /** True when directory traversal skipped entries because a directory could not be read. */
   scanWalkIncomplete?: boolean;

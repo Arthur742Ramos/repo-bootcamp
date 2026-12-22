@@ -21,6 +21,10 @@ export interface AnalysisManifest {
   };
   scan: {
     filesScanned: number;
+    /** The scan stopped at `options.maxFiles`, so the kit covers part of the repository. */
+    scanTruncated: boolean;
+    /** Some files or directories could not be read. */
+    scanWalkIncomplete: boolean;
     keyFilesRead: number;
     languages: string[];
     frameworks: string[];
@@ -97,6 +101,8 @@ export function createAnalysisManifest(params: {
     },
     scan: {
       filesScanned: scanResult.files.length,
+      scanTruncated: scanResult.scanTruncated === true,
+      scanWalkIncomplete: scanResult.scanWalkIncomplete === true,
       keyFilesRead: scanResult.keySourceFiles.size,
       languages: scanResult.stack.languages,
       frameworks: scanResult.stack.frameworks,

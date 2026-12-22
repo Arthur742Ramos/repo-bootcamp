@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 
 const runPreflightCommand = vi.fn().mockResolvedValue(undefined);
 const runAskCommand = vi.fn().mockResolvedValue(undefined);
@@ -132,7 +133,7 @@ describe("CLI option routing past root-command flag collisions", () => {
   });
 
   it.each([
-    [[], 200, "default"],
+    [[], DEFAULT_MAX_FILES, "default"],
     [["-m3"], 3, "cli"],
     [["--max-files=3", "-m4"], 4, "cli"],
   ] as const)(

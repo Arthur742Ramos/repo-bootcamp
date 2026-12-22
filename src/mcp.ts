@@ -37,6 +37,7 @@ import { scanRepositoryFiles } from "./services/clone-service.js";
 import { discoverTasks, suggestGettingStarted } from "./tasks.js";
 import type { BootcampOptions, RepoFacts, RepoInfo } from "./types.js";
 import { finiteOr, isPathInsideDir } from "./utils.js";
+import { DEFAULT_MAX_FILES } from "./scan-limits.js";
 
 /** MCP protocol revisions this server implements, newest first. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2024-11-05"] as const;
@@ -99,8 +100,8 @@ const COMMON_REPO_PROPERTIES = {
   maxFiles: {
     type: "integer",
     minimum: 1,
-    maximum: 5000,
-    description: "Maximum number of files to scan (default 500).",
+    maximum: DEFAULT_MAX_FILES,
+    description: `Maximum number of files and directories to scan (default ${DEFAULT_MAX_FILES}).`,
   },
 };
 
@@ -314,7 +315,7 @@ async function readCachedFactsForMcp(params: {
     audience: "all",
     output: "",
     format: "markdown",
-    maxFiles: explicitMaxFiles ?? 200,
+    maxFiles: explicitMaxFiles ?? DEFAULT_MAX_FILES,
     noClone: true,
     verbose: false,
     quiet: true,
@@ -353,7 +354,10 @@ async function executeMcpTool(
   const { repoRoot, repoInfo } = await resolveTargetRepo(rawArgs, options.defaultRepo);
   const subdir = asString(rawArgs.subdir);
   const exclude = asStringArray(rawArgs.exclude);
-  const maxFiles = Math.min(finiteOr(Number(rawArgs.maxFiles), 500, { min: 1 }), 5000);
+  const maxFiles = Math.min(
+    finiteOr(Number(rawArgs.maxFiles), DEFAULT_MAX_FILES, { min: 1 }),
+    DEFAULT_MAX_FILES
+  );
   const {
     scanRoot,
     subdir: normalizedSubdir,
@@ -366,10 +370,7 @@ async function executeMcpTool(
 
   switch (name) {
     case "repo_scan": {
-      const scan = await scanRepositoryFiles(repoRoot, maxFiles, {
-        probeTruncation: true,
-        ...scanOpts,
-      });
+      const scan = await scanRepositoryFiles(repoRoot, maxFiles, scanOpts);
       const packageJson = await readContainedFile(scanRoot, "package.json")
         .then((c) => JSON.parse(c) as Record<string, unknown>)
         .catch(() => undefined);
@@ -519,10 +520,7 @@ async function executeMcpTool(
     }
 
     case "repo_owners": {
-      const scan = await scanRepositoryFiles(repoRoot, maxFiles, {
-        probeTruncation: true,
-        ...scanOpts,
-      });
+      const scan = await scanRepositoryFiles(repoRoot, maxFiles, scanOpts);
       let content: string | null = null;
       let codeownersPath: string | null = null;
       for (const loc of CODEOWNERS_LOCATIONS) {
@@ -567,8 +565,8 @@ async function executeMcpTool(
         scanOpts,
         subdir: scanOpts?.subdir,
         exclude: normalizedExclude,
-        // Only an explicit request overrides the generate default (200) that
-        // the cache key was written with; the MCP default (500) does not.
+        // Only an explicit request overrides the generate default (or a
+        // configured one) that the cache key was written with.
         explicitMaxFiles: rawArgs.maxFiles === undefined ? undefined : maxFiles,
       });
       const facts = cached ?? buildDeterministicRepoFacts(repoInfo, scan);

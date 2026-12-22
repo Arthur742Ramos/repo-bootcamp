@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -261,14 +262,14 @@ describe("MCP stdio server", () => {
     const { stdout: shaOut } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: repo });
     const commitSha = shaOut.trim();
     const repoFullName = `local/${basename(await realpath(repo))}`;
-    const scan = await scanRepositoryFiles(repo, 200);
+    const scan = await scanRepositoryFiles(repo, DEFAULT_MAX_FILES);
     const cacheOptions: BootcampOptions = {
       branch: "",
       focus: "all",
       audience: "all",
       output: "",
       format: "markdown",
-      maxFiles: 200,
+      maxFiles: DEFAULT_MAX_FILES,
       noClone: true,
       verbose: false,
       quiet: true,
