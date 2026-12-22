@@ -10,24 +10,19 @@
 ## 2026-03-02T22:03:58+00:00
 
 - Vitest suite is large and fast; existing lint/build/test baseline is green.
-- `test/web.test.ts` already has broad route/error assertions, but uses `fetch` rather than `supertest`.
 - `src/web/routes.ts` has strong happy/error flow coverage but still has request-shape hardening opportunities.
 - `src/agent.ts` has extensive tests and high prompt-coupling; wording changes have high blast radius.
-- CI currently has test/lint/build jobs with Node 20/22 only and no dependency-review/SBOM steps.
 
 ## 2026-03-02T22:05:20+00:00
 
 - Prompt generation and model fallback are centralized in `src/agent.ts`, and tests validate prompt text very aggressively.
 - Runtime flow is already modularized through `services/*` (`clone`, `config-resolution`, `analysis-orchestration`, `output-writer`), which is the right seam for default option merging.
-- `src/index.ts` is currently both CLI entry and partial API export (`runParallelAnalysis`), so splitting responsibilities will reduce coupling cleanly.
-- Config already exists (`loadConfig` in `plugins.ts`) but is JSON-path based and not yet suitable for `.bootcamprc`/TS config discovery.
 
 ## 2026-03-02T22:06:01+00:00
 
 - Prompt content is highly test-coupled; small wording changes can break many tests.
 - Fast mode is intentionally stricter and schema-explicit, and should stay separate from shared schema helpers.
 - Progress plumbing relies on `onProgress` + `ProgressTracker`; this is the safest integration point for non-verbose streaming.
-- Existing cache logic is centralized and easy to refactor, but currently targets full `RepoFacts` only.
 - Ingestion currently does sequential filesystem traversal; replacing it is a contained performance win.
 
 ## 2026-03-02T22:14:31+00:00
