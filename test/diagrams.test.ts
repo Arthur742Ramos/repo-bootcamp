@@ -38,22 +38,27 @@ sequenceDiagram
     });
 
     it("parses generated markdown mermaid sections as multiple diagrams", () => {
-      const content = generateDiagrams({
-        repoName: "test/repo",
-        architecture: {
-          components: [{ name: "API" }, { name: "Worker" }],
-        },
-        structure: {
-          keyDirs: [{ path: "src" }, { path: "test" }],
-        },
-      } as never);
+      const content = generateDiagrams(
+        {
+          repoName: "test/repo",
+          architecture: {
+            components: [{ name: "API" }, { name: "Worker" }],
+          },
+          structure: {
+            keyDirs: [{ path: "src" }, { path: "test" }],
+          },
+          ci: { workflows: [{ name: "CI", file: "ci.yml", triggers: ["push"] }] },
+        } as never,
+        [{ from: 1, to: 0, files: 2 }]
+      );
 
       const diagrams = parseMermaidFile(content);
       expect(diagrams).toHaveLength(3);
       expect(diagrams[0].title).toBe("component-architecture");
       expect(diagrams[1].title).toBe("directory-structure");
-      expect(diagrams[2].title).toBe("ci-cd-pipeline");
-      expect(diagrams[2].code).toContain("graph LR");
+      expect(diagrams[0].code).toContain("C1 --> C0");
+      expect(diagrams[2].title).toBe("ci-workflows");
+      expect(diagrams[2].code).toContain("T0 --> W0");
     });
 
     it("handles diagrams without titles", () => {

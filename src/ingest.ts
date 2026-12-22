@@ -684,6 +684,11 @@ const LANG_PATTERNS: Record<string, RegExp> = Object.fromEntries(
   Object.entries(frameworkMaps.langPatterns).map(([lang, pat]) => [lang, new RegExp(pat)])
 );
 
+/** Whether a path has a file extension of the given detected language. */
+export function isLanguageFile(path: string, language: string): boolean {
+  return LANG_PATTERNS[language]?.test(path) ?? false;
+}
+
 /**
  * Config-file → framework/build/pm patterns, compiled once at module load.
  * Only entries flagged `isRegex` become RegExps; the rest stay literal filename
@@ -731,18 +736,19 @@ function detectStack(files: FileInfo[]): StackInfo {
     hasCi: false,
   };
 
-  // Language detection (patterns compiled once at module load)
-  for (const [lang, pattern] of Object.entries(LANG_PATTERNS)) {
-    if (filePaths.some((p) => pattern.test(p))) {
-      stack.languages.push(lang);
-    }
-  }
+  // Language detection (patterns compiled once at module load). The main
+  // language comes first: consumers use it to judge what a command covers.
+  const projectPaths = filePaths.filter((p) => !SAMPLE_TREE.test(p));
+  stack.languages = Object.entries(LANG_PATTERNS)
+    .filter(([, pattern]) => filePaths.some((p) => pattern.test(p)))
+    .map(([lang, pattern]) => ({ lang, files: projectPaths.filter((p) => pattern.test(p)).length }))
+    .sort((a, b) => b.files - a.files)
+    .map(({ lang }) => lang);
 
   // Framework/build system detection from config files
   // NOTE: Frameworks like React, Express, Flask are NOT detected by file path patterns
   // as that causes false positives. They should be detected via dependency analysis (deps.ts).
   // Only config files that definitively indicate framework usage are listed here.
-  const projectPaths = filePaths.filter((p) => !SAMPLE_TREE.test(p));
   const projectNames = new Set(projectPaths.map((p) => basename(p)));
   for (const [name, { file, type }] of Object.entries(CONFIG_PATTERNS)) {
     const matches =

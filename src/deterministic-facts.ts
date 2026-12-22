@@ -8,8 +8,10 @@
  */
 
 import { computeRepoHealth } from "./health.js";
-import { findGuidanceCommand } from "./command-guidance.js";
+import { commandCoverageNote, findGuidanceCommand } from "./command-guidance.js";
+import { isLanguageFile } from "./ingest.js";
 import type { Entrypoint, RepoFacts, RepoInfo, ScanResult } from "./types.js";
+import { isTestFile } from "./utils.js";
 
 const DIR_PURPOSE_HINTS: Record<string, string> = {
   src: "Primary application or library source code",
@@ -109,7 +111,11 @@ function inferKeyDirs(scanResult: ScanResult): RepoFacts["structure"]["keyDirs"]
 
 function inferComponents(scanResult: ScanResult): RepoFacts["architecture"]["components"] {
   if (scanResult.monorepo?.isMonorepo && scanResult.monorepo.workspacePackages.length > 0) {
-    return scanResult.monorepo.workspacePackages.slice(0, 12).map((pkg) => ({
+    // Test fixtures can be workspace packages too, but are not what the project is made of.
+    const { workspacePackages } = scanResult.monorepo;
+    const projectPackages = workspacePackages.filter((pkg) => !isTestFile(`${pkg.path}/file`));
+    const packages = projectPackages.length > 0 ? projectPackages : workspacePackages;
+    return packages.slice(0, 12).map((pkg) => ({
       name: pkg.name,
       description: `Workspace package at ${pkg.path}`,
       directory: pkg.path,
@@ -200,17 +206,30 @@ function buildDeterministicFirstTasks(
   const pickExisting = (candidates: string[]): string[] =>
     candidates.filter((p) => filePaths.has(p)).slice(0, 4);
 
-  const testCmd = findGuidanceCommand(scanResult.commands, "test");
+  const { languages } = scanResult.stack;
+  const testCmd = findGuidanceCommand(scanResult.commands, "test", languages);
+  const testNote = commandCoverageNote(testCmd, languages);
   const entryFiles = pickExisting(entrypoints.map((e) => e.path));
-  const testFiles = scanResult.files
-    .filter((f) => !f.isDirectory && /(?:^|\/)(?:tests?|__tests__|spec)\//i.test(f.path))
-    .slice(0, 3)
-    .map((f) => f.path);
+  const testFiles = [...filePaths]
+    .filter(
+      (path) =>
+        /(?:test|spec)[^/]*$/i.test(path) &&
+        isTestFile(path) &&
+        languages.some((language) => isLanguageFile(path, language))
+    )
+    .slice(0, 3);
 
+  const hasEntrypoint = entryFiles.length > 0;
   if (testCmd) {
     tasks.push({
-      title: "Run the test suite and trace one entrypoint",
-      description: `Execute \`${testCmd.command}\` locally to verify your setup, then read through the main entrypoint to see how requests or commands flow.`,
+      title: hasEntrypoint
+        ? "Run the test suite and trace one entrypoint"
+        : "Run the test suite and trace one test",
+      description: `Execute \`${testCmd.command}\` locally to verify your setup, then ${
+        hasEntrypoint
+          ? "read through the main entrypoint to see how requests or commands flow"
+          : "follow one test into the code it covers"
+      }.${testNote}`,
       difficulty: "beginner",
       category: "test",
       files: entryFiles.length > 0 ? entryFiles : testFiles,
@@ -308,14 +327,19 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
   if (scanResult.stack.hasDocker) prerequisites.push("Docker (optional)");
 
   const installCmd = scanResult.commands.find((c) => /^(?:install|setup)$/i.test(c.name));
-  const buildCmd = findGuidanceCommand(scanResult.commands, "build");
-  const testCmd = findGuidanceCommand(scanResult.commands, "test");
+  const { languages } = scanResult.stack;
+  const testCmd = findGuidanceCommand(scanResult.commands, "test", languages);
+  const testNote = commandCoverageNote(testCmd, languages);
+  const buildCmd = findGuidanceCommand(scanResult.commands, "build", languages);
+  const buildNote = commandCoverageNote(buildCmd, languages);
   const devCmd = findGuidanceCommand(scanResult.commands, "dev");
 
   const steps: string[] = [];
   if (installCmd) steps.push(`Install dependencies: \`${installCmd.command}\``);
-  if (buildCmd) steps.push(`Build the project: \`${buildCmd.command}\``);
-  if (testCmd) steps.push(`Run the test suite: \`${testCmd.command}\``);
+  if (buildCmd)
+    steps.push(`Build the project: \`${buildCmd.command}\`${buildNote && `.${buildNote}`}`);
+  if (testCmd)
+    steps.push(`Run the test suite: \`${testCmd.command}\`${testNote && `.${testNote}`}`);
   if (devCmd) steps.push(`Start local development: \`${devCmd.command}\``);
   if (steps.length === 0) {
     steps.push("Inspect the repository README and manifest files for setup instructions.");
@@ -360,13 +384,15 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
       howToAddFeature: [
         "Locate the relevant module in the repository layout and review the files that import it before changing it.",
         "Implement the change following existing patterns in neighboring files.",
-        ...(testCmd ? [`Verify with \`${testCmd.command}\`.`] : ["Run the project test suite."]),
+        ...(testCmd
+          ? [`Verify with \`${testCmd.command}\`.${testNote}`]
+          : ["Run the project test suite."]),
       ],
       howToAddTest: [
         ...(testDirs.length > 0
           ? [`Add focused test cases under ${testDirs.join(", ")}.`]
           : ["Add tests alongside the modified module."]),
-        ...(testCmd ? [`Run \`${testCmd.command}\` to confirm tests pass.`] : []),
+        ...(testCmd ? [`Run \`${testCmd.command}\` to confirm tests pass.${testNote}`] : []),
       ],
       sources: scanResult.contributing ? ["CONTRIBUTING.md"] : sources,
     },

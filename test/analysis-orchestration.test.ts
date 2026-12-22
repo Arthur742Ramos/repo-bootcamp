@@ -219,6 +219,7 @@ beforeEach(() => {
   });
 
   runParallelAnalysisMock.mockResolvedValue({
+    getImportGraph: () => new Map(),
     deps: null,
     security: {
       score: 85,
@@ -824,6 +825,7 @@ describe("prepareOutputDocuments", () => {
   it("includes IMPACT.md when impacts are present", async () => {
     const progress = { update: vi.fn(), succeed: vi.fn(), recordToolCall: vi.fn() } as any;
     runParallelAnalysisMock.mockResolvedValue({
+      getImportGraph: () => new Map(),
       deps: null,
       security: {
         score: 85,

@@ -23,6 +23,8 @@ export interface ParallelAnalysisResult {
   radar: TechRadar;
   impacts: ChangeImpact[];
   cycles: CyclesSummary;
+  /** The file import graph, built at most once and only when something asks for it. */
+  getImportGraph: () => ReturnType<typeof buildImportGraph>;
 }
 
 export interface ParallelAnalysisCacheOptions {
@@ -117,9 +119,8 @@ export async function runParallelAnalysis(
   const MAX_KEY_FILES_FOR_IMPACT = 10;
 
   // Lazily build the import graph at most once, and only if a consumer actually
-  // needs it. Both the impact and cycles phases are cached independently, so on
-  // a warm run where BOTH hit the cache the graph is never built — restoring the
-  // pre-cycles behavior where a cache hit skipped graph construction entirely.
+  // needs it. The impact and cycles phases are cached independently, so a warm
+  // run builds it only for a caller that draws the component diagram from it.
   let importGraphPromise: ReturnType<typeof buildImportGraph> | undefined;
   const getImportGraph = (): ReturnType<typeof buildImportGraph> => {
     if (!importGraphPromise) {
@@ -168,5 +169,5 @@ export async function runParallelAnalysis(
     cyclesPromise,
   ]);
 
-  return { deps, security, radar, impacts, cycles };
+  return { deps, security, radar, impacts, cycles, getImportGraph };
 }
