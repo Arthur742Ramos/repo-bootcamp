@@ -11,6 +11,7 @@ import {
   generateOnboarding,
   generateArchitecture,
   generateCodemap,
+  generateDiagrams,
   generateFirstTasks,
   getFirstTaskRecommendations,
   generateRunbook,
@@ -591,10 +592,40 @@ describe("generateArchitecture", () => {
     expect(result).toContain("Core Logic");
   });
 
-  it("includes mermaid diagram", () => {
+  it("draws only the imports found between components", () => {
+    const result = generateArchitecture(mockFacts, undefined, undefined, [
+      { from: 0, to: 1, files: 3 },
+    ]);
+    expect(result).toContain("## System Diagram");
+    expect(result).toContain('C0["API Layer"]');
+    expect(result).toContain('C1["Core Logic"]');
+    expect(result.match(/^ {4}C\d+ --> C\d+$/gm)).toEqual(["    C0 --> C1"]);
+  });
+
+  it("draws no diagram when no import between components is known", () => {
     const result = generateArchitecture(mockFacts);
-    expect(result).toContain("```mermaid");
-    expect(result).toContain("graph");
+    expect(result).toContain("## Components");
+    expect(result).not.toContain("System Diagram");
+    expect(result).not.toContain("```mermaid");
+  });
+
+  it("escapes quotes in component names for Mermaid", () => {
+    const facts = structuredClone(mockFacts);
+    facts.architecture.components[0].name = 'The "fast"\npath';
+    const result = generateArchitecture(facts, undefined, undefined, [
+      { from: 0, to: 1, files: 1 },
+    ]);
+    expect(result).toContain('C0["The #quot;fast#quot; path"]');
+  });
+
+  it("says where to change only what the repository has", () => {
+    const facts = structuredClone(mockFacts);
+    facts.structure.keyDirs = [{ path: "docs/", purpose: "Project documentation" }];
+    facts.structure.testDirs = [];
+    facts.ci.workflows = [];
+    facts.stack.buildSystem = "make";
+    expect(generateArchitecture(facts)).not.toContain("Where to Change What");
+    expect(generateArchitecture(mockFacts)).toContain("Where to Change What");
   });
 
   it("includes data flow", () => {
@@ -624,6 +655,71 @@ describe("generateCodemap", () => {
   it("includes reading order", () => {
     const result = generateCodemap(mockFacts);
     expect(result).toContain("Reading Order");
+  });
+
+  it("names no entry point when none was detected", () => {
+    const facts = structuredClone(mockFacts);
+    facts.structure.entrypoints = [];
+    const result = generateCodemap(facts);
+    expect(result).toContain("No entry point was detected.");
+    expect(result).not.toContain("main entry point");
+    expect(result).toContain("1. Start with the README\n2. Trace through one user flow");
+  });
+});
+
+describe("generateDiagrams", () => {
+  it("draws the workflows and triggers that exist, not a generic pipeline", () => {
+    const facts = structuredClone(mockFacts);
+    facts.ci.workflows = [
+      { name: "Tests", file: "tests.yml", triggers: ["push", "pull_request"], mainSteps: [] },
+      { name: "Release", file: "release.yml", triggers: ["push"], mainSteps: [] },
+      { name: "Unknown", file: "unknown.yml", triggers: [], mainSteps: [] },
+    ];
+    const result = generateDiagrams(facts);
+    expect(result).toContain("## CI Workflows");
+    expect(result.match(/T\d+ --> W\d+/g)).toEqual(["T0 --> W0", "T1 --> W0", "T0 --> W1"]);
+    expect(result).not.toMatch(/Deploy|Tests Pass|Unknown/);
+  });
+
+  it("says so when nothing is known to draw from", () => {
+    const facts = structuredClone(mockFacts);
+    facts.ci.workflows = [];
+    facts.structure.keyDirs = [];
+    const result = generateDiagrams(facts);
+    expect(result).toContain("No diagram could be drawn");
+    expect(result).not.toContain("```mermaid");
+  });
+});
+
+describe("commands of another ecosystem than the main language", () => {
+  const djangoLike = () => {
+    const facts = structuredClone(mockFacts);
+    facts.stack.languages = ["Python", "JavaScript"];
+    facts.quickstart.commands = [{ name: "test", command: "npm run test", source: "package.json" }];
+    return facts;
+  };
+  const note = "It comes from `package.json`, so it may not cover the Python code.";
+
+  it("says the command may not cover the main language", () => {
+    expect(generateOnboarding(djangoLike())).toContain(note);
+    expect(generateBootcamp(djangoLike(), mockOptions)).toContain(note);
+  });
+
+  it("prefers a command that covers the main language", () => {
+    const facts = djangoLike();
+    facts.quickstart.commands.push({ name: "test", command: "make test", source: "Makefile" });
+    const result = generateOnboarding(facts);
+    expect(result).toMatch(/Running Tests\s+```bash\nmake test\n```/);
+    expect(result).not.toContain("may not cover");
+  });
+
+  it("does not suggest web tooling or hot reload for a repository without them", () => {
+    const facts = djangoLike();
+    facts.stack.languages = ["Python"];
+    facts.contrib.codeStyle = "";
+    const result = generateOnboarding(facts);
+    expect(result).not.toContain("ESLint");
+    expect(result).not.toContain("hot-reload");
   });
 });
 

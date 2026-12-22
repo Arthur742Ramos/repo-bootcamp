@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
 import { getStyleConfig, type StyleConfig } from "./plugins.js";
 import { markdownToHtml } from "./formatter.js";
 import { buildBlobUrl, buildRelativeSourceUrl, sourcePathCode } from "./source-links.js";
-import { findGuidanceCommand } from "./command-guidance.js";
+import { commandCoverageNote, findGuidanceCommand } from "./command-guidance.js";
+import type { ComponentLink } from "./component-graph.js";
 import { evidenceUrl, verifyCitation } from "./evidence.js";
 import { describeFactPathCheck } from "./fact-paths.js";
 import {
@@ -364,9 +365,12 @@ export function generateBootcamp(
   // exists. Libraries (no dev script) fall back to a neutral build/verify label
   // instead of telling a newcomer to "Run the dev server: npm install".
   const devCommand = findGuidanceCommand(facts.quickstart.commands, "dev");
-  const fallbackCommand =
-    findGuidanceCommand(facts.quickstart.commands, "build")?.command ??
-    findGuidanceCommand(facts.quickstart.commands, "test")?.command;
+  const { languages } = facts.stack;
+  const fallback =
+    findGuidanceCommand(facts.quickstart.commands, "build", languages) ??
+    findGuidanceCommand(facts.quickstart.commands, "test", languages);
+  const fallbackCommand = fallback?.command;
+  const fallbackNote = commandCoverageNote(fallback, languages);
   const verifyCommand = devCommand?.command ?? fallbackCommand;
   const multilineVerification =
     verifyCommand && isMultilineCode(verifyCommand)
@@ -378,8 +382,8 @@ export function generateBootcamp(
       : `Run the dev server: ${markdownCodeSpan(devCommand.command)}`
     : fallbackCommand
       ? isMultilineCode(fallbackCommand)
-        ? "Build/verify using the command below"
-        : `Build/verify: ${markdownCodeSpan(fallbackCommand)}`
+        ? `Build/verify using the command below${fallbackNote && "."}${fallbackNote}`
+        : `Build/verify: ${markdownCodeSpan(fallbackCommand)}${fallbackNote && `.${fallbackNote}`}`
       : "Build/verify the project to confirm your setup works";
 
   const links: [string, string, string, boolean | undefined][] = [
@@ -452,6 +456,11 @@ ${nextSteps}
 `;
 }
 
+/** The directory described as source code, or undefined when none is known. */
+function findSourceDirectory(facts: RepoFacts): string | undefined {
+  return facts.structure.keyDirs.find((dir) => /\b(?:source|main)\b/i.test(dir.purpose))?.path;
+}
+
 /**
  * Generate ONBOARDING.md - detailed setup guide
  */
@@ -475,7 +484,8 @@ export function generateOnboarding(
     "*No common errors documented*";
 
   const testDirs = facts.structure.testDirs.map((d) => `- ${sourcePathCode(d)}`).join("\n");
-  const testCmd = findGuidanceCommand(facts.quickstart.commands, "test");
+  const testCmd = findGuidanceCommand(facts.quickstart.commands, "test", facts.stack.languages);
+  const testNote = commandCoverageNote(testCmd, facts.stack.languages);
   const audienceFiles = getAudienceFiles(facts, options?.audience)
     .map((file) => `- ${sourcePathCode(file)}`)
     .join("\n");
@@ -495,6 +505,12 @@ export function generateOnboarding(
       ? "Start the dev server/watch mode using Available Commands above"
       : `Start the dev server/watch mode (${markdownCodeSpan(devCommand.command)})`
     : "Build the project and run it to verify your setup";
+
+  const sourceDir = findSourceDirectory(facts);
+  const usesWebTooling = facts.stack.languages.some((language) =>
+    ["TypeScript", "JavaScript"].includes(language)
+  );
+  const docsDir = facts.structure.docsDirs[0];
 
   const isLocal = checkout?.repoInfo.url.startsWith("file://") ?? false;
   const checkoutTitle = isLocal ? "Checkout & Install" : "Clone & Install";
@@ -549,9 +565,8 @@ ${commands}
 ## Development Loop
 
 1. ${devLoopStep}
-2. Make changes to files in ${sourcePathCode(facts.structure.keyDirs[0]?.path || "src/")}
-3. Changes should hot-reload (if applicable)
-4. Run tests before committing
+2. ${sourceDir ? `Make changes to files in ${sourcePathCode(sourceDir)}` : "Make a small change"}
+3. Run tests before committing
 
 ## ${profile.onboardingTitle}
 
@@ -565,7 +580,7 @@ ${audienceTasks || "- `_No tasks available yet_`"}
 
 ## Running Tests
 
-${testCmd ? markdownCodeBlock(testCmd.command, "bash") : "*No test command detected*"}
+${testCmd ? `${markdownCodeBlock(testCmd.command, "bash")}${testNote && `\n\n${testNote.trim()}`}` : "*No test command detected*"}
 
 Test directories:
 ${testDirs || "*No test directories detected*"}
@@ -576,17 +591,15 @@ ${errors}
 
 ## Editor Setup
 
-${facts.contrib.codeStyle ? `This project uses: **${facts.contrib.codeStyle}**` : "Check for .editorconfig, .prettierrc, or eslint config files."}
+${facts.contrib.codeStyle ? `This project uses: **${facts.contrib.codeStyle}**` : "Check for an `.editorconfig` or formatter configuration."}
 
 Recommended extensions:
-- ESLint / Prettier (if applicable)
-- Language-specific extensions for ${facts.stack.languages.join(", ")}
+${usesWebTooling ? "- ESLint / Prettier (if applicable)\n" : ""}- Language-specific extensions for ${facts.stack.languages.join(", ")}
 
 ## Getting Help
 
 - ${checkout ? "Check existing repository issues" : "Check existing issues on GitHub"}
-- Read through the docs in ${sourcePathCode(facts.structure.docsDirs[0] || "docs/")}
-- Look at existing code for patterns
+${docsDir ? `- Read through the docs in ${sourcePathCode(docsDir)}\n` : ""}- Look at existing code for patterns
 
 ---
 *Generated by [Repo Bootcamp](https://github.com/Arthur742Ramos/repo-bootcamp)*
@@ -599,7 +612,8 @@ Recommended extensions:
 export function generateArchitecture(
   facts: RepoFacts,
   options?: Pick<BootcampOptions, "audience">,
-  repoInfo?: RepoInfo
+  repoInfo?: RepoInfo,
+  componentLinks: readonly ComponentLink[] = []
 ): string {
   const profile = getAudienceProfile(options?.audience);
   const components = facts.architecture.components
@@ -657,8 +671,27 @@ ${examples}
 `;
   }
 
-  // Generate Mermaid diagram
-  const mermaidDiagram = generateMermaidDiagram(facts);
+  const componentDiagram = generateComponentDiagram(facts, componentLinks);
+  const systemDiagram = componentDiagram
+    ? `## System Diagram
+
+Arrows show imports found in the code: \`A --> B\` means files in A import files in B.
+
+\`\`\`mermaid
+${componentDiagram}
+\`\`\`
+
+`
+    : "";
+  const sourceDir = findSourceDirectory(facts);
+  const testDir = facts.structure.testDirs[0];
+  const workflow = facts.ci.workflows[0]?.file;
+  const changeLocations = [
+    sourceDir && `| Add a new feature | ${sourcePathCode(sourceDir, true)} |`,
+    testDir && `| Add tests | ${sourcePathCode(testDir, true)} |`,
+    facts.stack.buildSystem === "npm" && "| Modify build | `package.json` |",
+    workflow && `| Update CI | ${sourcePathCode(workflow, true)} |`,
+  ].filter(Boolean);
   const audienceComponents = facts.architecture.components
     .filter(
       (component) =>
@@ -687,13 +720,7 @@ ${examples}
 ${facts.architecture.overview}
 ${sourcesSection(facts.architecture.sources)}
 
-## System Diagram
-
-\`\`\`mermaid
-${mermaidDiagram}
-\`\`\`
-
-## Components
+${systemDiagram}## Components
 
 ${components}
 
@@ -733,43 +760,58 @@ ${
     : "| *None detected* | - | - |"
 }
 
-## Where to Change What
+${
+  changeLocations.length > 0
+    ? `## Where to Change What
 
 | Task | Location |
 |------|----------|
-| Add a new feature | ${sourcePathCode(facts.structure.keyDirs.find((d) => d.purpose.toLowerCase().includes("source") || d.purpose.toLowerCase().includes("main"))?.path || "src/", true)} |
-| Add tests | ${sourcePathCode(facts.structure.testDirs[0] || "tests/", true)} |
-| Modify build | \`${facts.stack.buildSystem === "npm" ? "package.json" : "build config"}\` |
-| Update CI | ${sourcePathCode(facts.ci.workflows[0]?.file || ".github/workflows/", true)} |
+${changeLocations.join("\n")}
 
----
+`
+    : ""
+}---
 *Generated by [Repo Bootcamp](https://github.com/Arthur742Ramos/repo-bootcamp)*
 `;
 }
 
+/** Quote a Mermaid label; the entity form is how Mermaid escapes a quote. */
+function mermaidLabel(text: string): string {
+  return `"${text.replace(/\s+/g, " ").trim().replaceAll('"', "#quot;")}"`;
+}
+
 /**
- * Generate a Mermaid diagram from repo facts
+ * Draw the components that import each other. Returns null without any import
+ * between components: their order in the facts says nothing about how they
+ * relate, so there is nothing true to draw.
  */
-function generateMermaidDiagram(facts: RepoFacts): string {
-  const components = facts.architecture.components;
+function generateComponentDiagram(
+  facts: RepoFacts,
+  links: readonly ComponentLink[]
+): string | null {
+  if (links.length === 0) return null;
+  const linked = new Set(links.flatMap((link) => [link.from, link.to]));
+  const nodes = facts.architecture.components.flatMap((component, index) =>
+    linked.has(index) ? [`    C${index}[${mermaidLabel(component.name)}]`] : []
+  );
+  const arrows = links.map((link) => `    C${link.from} --> C${link.to}`);
+  return ["graph LR", ...nodes, ...arrows].join("\n");
+}
 
-  if (components.length === 0) {
-    return `graph LR
-    A[Entry] --> B[Core]
-    B --> C[Output]`;
-  }
-
-  const nodes = components.map((c, i) => `    ${String.fromCharCode(65 + i)}["${c.name}"]`);
-  const links: string[] = [];
-
-  // Create simple linear flow if no dataFlow specified
-  for (let i = 0; i < components.length - 1; i++) {
-    links.push(`    ${String.fromCharCode(65 + i)} --> ${String.fromCharCode(66 + i)}`);
-  }
-
-  return `graph LR
-${nodes.join("\n")}
-${links.join("\n")}`;
+/** Draw which events start each known workflow, or null when none is known. */
+function generateWorkflowDiagram(facts: RepoFacts): string | null {
+  const triggers = [...new Set(facts.ci.workflows.flatMap((workflow) => workflow.triggers))];
+  if (triggers.length === 0) return null;
+  const lines = ["graph LR"];
+  triggers.forEach((trigger, index) => lines.push(`    T${index}[${mermaidLabel(trigger)}]`));
+  facts.ci.workflows.forEach((workflow, index) => {
+    if (workflow.triggers.length === 0) return;
+    lines.push(`    W${index}[${mermaidLabel(workflow.name || workflow.file)}]`);
+    for (const trigger of new Set(workflow.triggers)) {
+      lines.push(`    T${triggers.indexOf(trigger)} --> W${index}`);
+    }
+  });
+  return lines.join("\n");
 }
 
 /**
@@ -791,15 +833,28 @@ ${files ? `Key files:\n${files}` : ""}`;
     .map((e) => `- ${fileLink(e.path, repoInfo, false, true)} - ${e.description || e.type}`)
     .join("\n");
 
+  const entrypoint = facts.structure.entrypoints[0]?.path;
+  const readingOrder = [
+    "Start with the README",
+    ...(entrypoint ? [`Look at the main entry point: ${sourcePathCode(entrypoint)}`] : []),
+    "Trace through one user flow",
+    "Read the tests to understand expected behavior",
+    "Check CI to understand quality gates",
+  ]
+    .map((step, index) => `${index + 1}. ${step}`)
+    .join("\n");
+
   return `# Code Map: ${facts.repoName}
 
 A guided tour of the codebase for new contributors.
 
 ## Start Here
 
-${entrypoints}
-
-These are the main entry points to understand how the code flows.
+${
+  entrypoints
+    ? `${entrypoints}\n\nThese are the main entry points to understand how the code flows.`
+    : "No entry point was detected. Start with the README and the directory guide below."
+}
 
 ## Directory Guide
 
@@ -829,11 +884,7 @@ ${
 
 ## Reading Order for New Contributors
 
-1. Start with the README
-2. Look at the main entry point: ${sourcePathCode(facts.structure.entrypoints[0]?.path || "src/index.ts")}
-3. Trace through one user flow
-4. Read the tests to understand expected behavior
-5. Check CI to understand quality gates
+${readingOrder}
 
 ---
 *Generated by [Repo Bootcamp](https://github.com/Arthur742Ramos/repo-bootcamp)*
@@ -943,7 +994,11 @@ export function generateRunbook(facts: RepoFacts): string {
       !facts.runbook?.incidents?.length);
 
   if (notApplicable) {
-    const buildCommand = findGuidanceCommand(facts.quickstart.commands, "build");
+    const buildCommand = findGuidanceCommand(
+      facts.quickstart.commands,
+      "build",
+      facts.stack.languages
+    );
     return `# Runbook: ${facts.repoName}
 
 > This repository is a library/tool and does not require operational runbook documentation.
@@ -1004,35 +1059,27 @@ ${incidents}
 }
 
 /**
- * Generate Mermaid diagrams file
+ * Generate Mermaid diagrams file. A diagram is left out when nothing is known
+ * to draw it from.
  */
-export function generateDiagrams(facts: RepoFacts): string {
-  const componentDiagram = generateMermaidDiagram(facts);
-
+export function generateDiagrams(
+  facts: RepoFacts,
+  componentLinks: readonly ComponentLink[] = []
+): string {
+  const directories = facts.structure.keyDirs.map((dir, index) => `    D${index}["${dir.path}"]`);
+  const diagrams: [string, string | null][] = [
+    ["Component Architecture", generateComponentDiagram(facts, componentLinks)],
+    [
+      "Directory Structure",
+      directories.length > 0 ? ["graph TD", ...directories].join("\n") : null,
+    ],
+    ["CI Workflows", generateWorkflowDiagram(facts)],
+  ];
+  const sections = diagrams.flatMap(([title, code]) =>
+    code ? [`## ${title}\n\n\`\`\`mermaid\n${code}\n\`\`\``] : []
+  );
   return `# Diagrams: ${facts.repoName}
 
-## Component Architecture
-
-\`\`\`mermaid
-${componentDiagram}
-\`\`\`
-
-## Directory Structure
-
-\`\`\`mermaid
-graph TD
-${facts.structure.keyDirs.map((d, i) => `    D${i}["${d.path}"]`).join("\n")}
-\`\`\`
-
-## CI/CD Pipeline
-
-\`\`\`mermaid
-graph LR
-    A[Push] --> B[CI]
-    B --> C{Tests Pass?}
-    C -->|Yes| D[Build]
-    C -->|No| E[Fix]
-    D --> F[Deploy]
-\`\`\`
+${sections.join("\n\n") || "No diagram could be drawn from this repository."}
 `;
 }

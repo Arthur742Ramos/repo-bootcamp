@@ -5,6 +5,7 @@ import { buildDeterministicRepoFacts } from "../deterministic-facts.js";
 import { checkFactPaths } from "../fact-paths.js";
 import { runParallelAnalysis } from "../analysis.js";
 import { readCache, writeCache, type CacheGenerationOptions } from "../cache.js";
+import { linkComponents } from "../component-graph.js";
 import { analyzeDiff, generateDiffDocs } from "../diff.js";
 import { generateDependencyDocs, type DependencyAnalysis } from "../deps.js";
 import {
@@ -312,7 +313,7 @@ export async function prepareOutputDocuments({
     ...facts,
     firstTasks: facts.firstTasks.slice(0, styleConfig.firstTasksCount),
   };
-  const { deps, security, radar, impacts, cycles } = await runParallelAnalysis(
+  const { deps, security, radar, impacts, cycles, getImportGraph } = await runParallelAnalysis(
     repoPath,
     scanResult,
     progress,
@@ -364,6 +365,7 @@ export async function prepareOutputDocuments({
     pluginOutputTargets = pluginOutput.outputTargets ?? [];
   }
 
+  const componentLinks = linkComponents(finalFacts.architecture.components, await getImportGraph());
   const metrics = computeCodebaseMetrics(scanResult);
   const health = computeRepoHealth(scanResult);
 
@@ -383,13 +385,16 @@ export async function prepareOutputDocuments({
         scanResult
       ),
     },
-    { name: "ARCHITECTURE.md", content: generateArchitecture(finalFacts, options, repoInfo) },
+    {
+      name: "ARCHITECTURE.md",
+      content: generateArchitecture(finalFacts, options, repoInfo, componentLinks),
+    },
     { name: "CODEMAP.md", content: generateCodemap(finalFacts, repoInfo) },
     {
       name: "FIRST_TASKS.md",
       content: generateFirstTasks(finalFacts, options, styleConfig, repoInfo, scanResult),
     },
-    { name: "diagrams.mmd", content: generateDiagrams(finalFacts) },
+    { name: "diagrams.mmd", content: generateDiagrams(finalFacts, componentLinks) },
     { name: "repo_facts.json", content: JSON.stringify(finalFacts, null, 2) },
   ];
 

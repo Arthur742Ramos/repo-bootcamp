@@ -404,6 +404,24 @@ describe("mergeFrameworksFromDeps", () => {
 });
 
 describe("scanRepo", () => {
+  it("lists the main language first, ignoring sample projects", async () => {
+    const repoPath = await mkdtemp(join(tmpdir(), "bootcamp-ingest-languages-"));
+    try {
+      await mkdir(join(repoPath, "examples"));
+      await mkdir(join(repoPath, "app"));
+      for (const name of ["a.js", "b.js", "c.js"]) {
+        await writeFile(join(repoPath, "examples", name), "export {};\n");
+      }
+      await writeFile(join(repoPath, "app", "one.py"), "");
+      await writeFile(join(repoPath, "app", "two.py"), "");
+      await writeFile(join(repoPath, "tool.js"), "");
+      const scan = await scanRepo(repoPath, 200);
+      expect(scan.stack.languages).toEqual(["Python", "JavaScript"]);
+    } finally {
+      await rm(repoPath, { recursive: true, force: true });
+    }
+  });
+
   it.each(["mts", "cts"])("detects TypeScript from a .%s-only repository", async (ext) => {
     const repoPath = await mkdtemp(join(tmpdir(), "bootcamp-ingest-modules-"));
     try {

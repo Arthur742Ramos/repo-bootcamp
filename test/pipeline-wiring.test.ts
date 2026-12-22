@@ -170,6 +170,7 @@ describe("pipeline wiring", () => {
     vi.clearAllMocks();
     getStyleConfigMock.mockReturnValue(DEFAULT_STYLE);
     runParallelAnalysisMock.mockResolvedValue({
+      getImportGraph: () => new Map(),
       deps: null,
       security: { score: 90 },
       radar: { onboardingRisk: { score: 10, grade: "A" } },

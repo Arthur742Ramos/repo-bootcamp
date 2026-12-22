@@ -46,6 +46,8 @@ const facts = {
     sources: [],
   },
   structure: { keyDirs: [], entrypoints: [], testDirs: [], docsDirs: [], sources: [] },
+  ci: { workflows: [], mainChecks: [], sources: [] },
+  architecture: { components: [] },
   firstTasks: [],
 } as unknown as RepoFacts;
 const options: BootcampOptions = {
@@ -82,7 +84,13 @@ const info = {
   branch: "main",
 } as RepoInfo;
 const fullStyle = getStyleConfig("corporate");
-const analysis = { deps: null, security: {}, radar: {}, impacts: [] };
+const analysis = {
+  deps: null,
+  security: {},
+  radar: {},
+  impacts: [],
+  getImportGraph: () => new Map(),
+};
 const ownedLinks = (content: string) => content.slice(content.lastIndexOf("## Next Steps"));
 const assemble = (
   config: BootcampConfig | null = null,

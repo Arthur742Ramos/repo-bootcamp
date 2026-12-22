@@ -31,6 +31,46 @@ const scanResult: ScanResult = {
   keySourceFiles: new Map(),
 } as ScanResult;
 
+describe("buildDeterministicRepoFacts first tasks", () => {
+  it("starts from a real test, not an entrypoint, when no entrypoint exists", () => {
+    const facts = buildDeterministicRepoFacts(repoInfo, {
+      ...scanResult,
+      files: [
+        { path: "tests/.coveragerc", size: 10, isDirectory: false },
+        { path: "tests/helpers.py", size: 10, isDirectory: false },
+        { path: "tests/test_models.py", size: 10, isDirectory: false },
+      ],
+      stack: { ...scanResult.stack, languages: ["Python", "JavaScript"] },
+    });
+    expect(facts.structure.entrypoints).toEqual([]);
+    expect(facts.firstTasks[0].files).toEqual(["tests/test_models.py"]);
+    expect(facts.firstTasks[0].title).toBe("Run the test suite and trace one test");
+    expect(facts.firstTasks[0].description).not.toContain("entrypoint");
+    expect(facts.firstTasks[0].description).toContain("may not cover the Python code");
+  });
+});
+
+describe("buildDeterministicRepoFacts components", () => {
+  const componentsOf = (paths: string[]) =>
+    buildDeterministicRepoFacts(repoInfo, {
+      ...scanResult,
+      monorepo: {
+        isMonorepo: true,
+        workspacePackages: paths.map((path) => ({ name: path, path })),
+      },
+    } as ScanResult).architecture.components.map((component) => component.directory);
+
+  it("leaves out workspace packages that are test fixtures", () => {
+    expect(componentsOf(["packages/app", "packages/app/__tests__/fixtures/dep"])).toEqual([
+      "packages/app",
+    ]);
+  });
+
+  it("keeps them when there is nothing else", () => {
+    expect(componentsOf(["test/one", "test/two"])).toEqual(["test/one", "test/two"]);
+  });
+});
+
 describe("buildDeterministicRepoFacts contribution guidance", () => {
   it("does not depend on generated kit documents that may be absent in the target repo", () => {
     const facts = buildDeterministicRepoFacts(repoInfo, scanResult);

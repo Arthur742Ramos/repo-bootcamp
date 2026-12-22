@@ -10,12 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Scan up to 50,000 files and directories by default everywhere: kits (previously 200), reports, MCP tools and the GitHub Action (500), `ask` (200), and the web demo (200, at most 1,000). Baselines saved with the old default must be regenerated.
+- List a repository's main language first, and say when a suggested command comes from another ecosystem's manifest and so may not cover it.
+- Replace the "CI/CD Pipeline" diagram in `diagrams.mmd` with "CI Workflows", which shows the repository's own workflows and what triggers them.
 
 ### Fixed
 
 - Mark a kit as partial, in its documents, its manifest, and on stderr, when the scan hit `--max-files` or could not read part of the repository.
 - Ignore framework and build config files in tests, examples, playgrounds, and templates when detecting a repository's stack.
 - List files in the same order on every filesystem, so a scan that stops at its limit gives the same result for the same commit.
+- Draw component diagrams from the imports found between components, and leave them out when there are none, instead of chaining components in listing order.
+- Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
 
 ## [2.1.0] - 2026-12-16
 

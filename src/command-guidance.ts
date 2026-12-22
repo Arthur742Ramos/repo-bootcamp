@@ -160,9 +160,44 @@ function declaredDottedTarget(
   return { target, segments };
 }
 
-/** Select a command using semantic labels or a bounded known invocation grammar. */
-export function findGuidanceCommand(commands: Command[], role: CommandRole): Command | undefined {
-  return commands.find((command) => {
+/** Languages a manifest's commands normally cover; task runners cover any. */
+const MANIFEST_LANGUAGES: Record<string, readonly string[]> = {
+  "package.json": ["TypeScript", "JavaScript"],
+  "pyproject.toml": ["Python"],
+  "Cargo.toml": ["Rust"],
+  "go.mod": ["Go"],
+  "composer.json": ["PHP"],
+};
+
+function coversLanguage(command: Command, language: string | undefined): boolean {
+  const covered = MANIFEST_LANGUAGES[command.source];
+  return !language || !covered || covered.includes(language);
+}
+
+/**
+ * Say when a command comes from a manifest of another ecosystem than the main
+ * language, which is listed first: Django's `npm run test` runs only its
+ * JavaScript tests. Returns "" when there is nothing to qualify.
+ */
+export function commandCoverageNote(
+  command: Command | undefined,
+  languages: readonly string[]
+): string {
+  if (!command || coversLanguage(command, languages[0])) return "";
+  return ` It comes from \`${command.source}\`, so it may not cover the ${languages[0]} code.`;
+}
+
+/**
+ * Select a command using semantic labels or a bounded known invocation grammar.
+ * Given the repository's languages, main one first, a command that covers the
+ * main language wins over an earlier one that does not.
+ */
+export function findGuidanceCommand(
+  commands: Command[],
+  role: CommandRole,
+  languages: readonly string[] = []
+): Command | undefined {
+  const candidates = commands.filter((command) => {
     if (isSetupName(command.name)) return false;
     const tokens = invocation(command.command);
     if (tokens?.some((token) => ["--help", "--version", "-h"].includes(token))) return false;
@@ -184,4 +219,5 @@ export function findGuidanceCommand(commands: Command[], role: CommandRole): Com
     const namedRole = roleFromName(command.name);
     return ((tokens ? roleFromInvocation(tokens) : null) ?? dottedRole ?? namedRole) === role;
   });
+  return candidates.find((command) => coversLanguage(command, languages[0])) ?? candidates[0];
 }
