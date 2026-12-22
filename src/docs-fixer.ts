@@ -7,8 +7,9 @@
  * - Update CLI usage sections
  */
 
-import { writeFile } from "fs/promises";
+import { readdir, writeFile } from "fs/promises";
 import { join } from "path";
+import { isVersionRequirement } from "./docs-analyzer.js";
 import type {
   DocsAnalysisResult,
   VersionMismatch,
@@ -34,7 +35,12 @@ export interface FixSummary {
  * Get README path
  */
 async function getReadmePath(repoPath: string): Promise<string | null> {
-  for (const name of README_NAMES) {
+  // Prefer the real spelling: on a case-insensitive disk every spelling opens the file.
+  const entries = await readdir(repoPath).catch(() => [] as string[]);
+  const names = [...README_NAMES].sort(
+    (a, b) => Number(entries.includes(b)) - Number(entries.includes(a))
+  );
+  for (const name of names) {
     const content = await readContainedFileOrNull(repoPath, name);
     if (content !== null) return name;
   }
@@ -60,11 +66,14 @@ export async function updateVersionNumbers(
   const initialContent = await readContainedFileOrNull(repoPath, readmePath);
   if (!initialContent) return result;
 
+  result.file = readmePath;
   let content: string = initialContent;
 
   for (const mismatch of mismatches) {
     const patterns: RegExp[] = [];
-    const replacement = mismatch.actual.replace(/[>=<^~]/g, "");
+    // A range such as "^22.18.0 || >=24.0.0" is not a version; use its first one.
+    const replacement = /\d+(?:\.\d+)*/.exec(mismatch.actual)?.[0];
+    if (!replacement) continue;
 
     switch (mismatch.type) {
       case "node":
@@ -89,7 +98,13 @@ export async function updateVersionNumbers(
     }
 
     for (const pattern of patterns) {
-      const newContent: string = content.replace(pattern, `$1${replacement}`);
+      const current = content;
+      // "24" must not match inside "24.5", nor in a sentence that is not a requirement.
+      const newContent: string = content.replace(
+        new RegExp(`${pattern.source}(?!\\.?\\d)`, pattern.flags),
+        (mention: string, prefix: string, offset: number) =>
+          isVersionRequirement(current, offset, mention) ? `${prefix}${replacement}` : mention
+      );
       if (newContent !== content) {
         content = newContent;
         result.changes.push(
@@ -124,6 +139,7 @@ export async function addMissingFrameworks(
 
   const readmePath = await getReadmePath(repoPath);
   if (!readmePath) return result;
+  result.file = readmePath;
 
   let content = await readContainedFileOrNull(repoPath, readmePath);
   if (!content) return result;
@@ -223,6 +239,7 @@ export async function updateCLIUsage(repoPath: string, drift: CLIDrift[]): Promi
 
   const readmePath = await getReadmePath(repoPath);
   if (!readmePath) return result;
+  result.file = readmePath;
 
   let content = await readContainedFileOrNull(repoPath, readmePath);
   if (!content) return result;
@@ -293,7 +310,7 @@ export async function fixDocumentation(
   const totalChanges = results.reduce((sum, r) => sum + r.changes.length, 0);
 
   return {
-    filesModified: results.length,
+    filesModified: new Set(results.map((r) => r.file)).size,
     changesApplied: totalChanges,
     results,
   };

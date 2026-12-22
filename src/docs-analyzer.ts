@@ -9,6 +9,7 @@
  * - Stale badge URLs
  */
 
+import { readdir } from "fs/promises";
 import { join } from "path";
 import { execFileSync } from "child_process";
 import { README_NAMES } from "./utils.js";
@@ -87,6 +88,54 @@ async function getReadme(repoPath: string): Promise<string | null> {
   return null;
 }
 
+/** Name of the README that the checks read, for reports and repairs. */
+async function getReadmeName(repoPath: string): Promise<string> {
+  // Ask the directory: on a case-insensitive disk every spelling opens the file.
+  const entries = await readdir(repoPath).catch(() => [] as string[]);
+  return README_NAMES.find((name) => entries.includes(name)) ?? README_NAMES[0];
+}
+
+const REQUIREMENT_WORDS =
+  /\b(?:requires?|required|requirements?|prerequisites?|needs?|install|minimum|at least|tested (?:on|with)|compatible|works (?:on|with)|built with|developed with)\b/i;
+const REQUIREMENT_HEADING =
+  /\b(?:requirements?|prerequisites?|install(?:ation|ing)?|set ?up|getting started|quick ?start|development|contributing)\b/i;
+const FACT_ABOUT_VERSION =
+  /^\S*\s+(?:also\s+|now\s+)?(?:supports?|adds?|introduce[sd]?|ships?|includes?|has|have|enables?|removed?s?|deprecate[sd]?|can|is|are|will)\b/i;
+/** What may follow a version when the line only states the version. */
+const VERSION_ONLY_TAIL =
+  /^\s*(?:\+|\.x|\bLTS\b|(?:or|and)\s+(?:higher|later|newer|above|up|greater)|\([^)]*\)|[.,;:|*_`\s])*$/i;
+
+/**
+ * Whether a version mentioned at `index` states what the project itself needs.
+ *
+ * READMEs also mention versions as facts ("Node.js 24.5+ supports proxies").
+ * Those are not requirements, and rewriting one would make the README wrong.
+ */
+export function isVersionRequirement(readme: string, index: number, mention: string): boolean {
+  const lineStart = readme.lastIndexOf("\n", index - 1) + 1;
+  const nextBreak = readme.indexOf("\n", index);
+  const line = readme.slice(lineStart, nextBreak === -1 ? readme.length : nextBreak);
+  const before = readme.slice(lineStart, index);
+  const after = line.slice(index - lineStart + mention.length);
+
+  // Judge the sentence that holds the mention, not its neighbours on the line.
+  const sentenceStart = Math.max(before.lastIndexOf(". "), before.lastIndexOf("! ")) + 1;
+  const sentenceEnd = after.search(/[.!?](?:\s|$)/);
+  const sentence =
+    before.slice(sentenceStart) +
+    mention +
+    (sentenceEnd === -1 ? after : after.slice(0, sentenceEnd));
+  if (REQUIREMENT_WORDS.test(sentence)) return true;
+
+  // "- Node.js 20 or higher" or "| Node | 20 |": the line is only the version.
+  if (/^[\s>*+\-|\d.)`_[\]]*$/.test(before) && VERSION_ONLY_TAIL.test(after)) return true;
+
+  if (FACT_ABOUT_VERSION.test(after)) return false;
+  const headings = [...readme.slice(0, lineStart).matchAll(/^#{1,6}\s+(.+)$/gm)];
+  const heading = headings.at(-1)?.[1];
+  return heading !== undefined && REQUIREMENT_HEADING.test(heading);
+}
+
 /**
  * Analyze version mismatches between docs and package.json
  */
@@ -96,19 +145,25 @@ export async function analyzeVersionMismatches(repoPath: string): Promise<Versio
   const pkg = await getPackageJson(repoPath);
 
   if (!readme || !pkg) return mismatches;
+  const location = await getReadmeName(repoPath);
+  const statesRequirement = (match: RegExpMatchArray): boolean =>
+    isVersionRequirement(readme, match.index ?? 0, match[0]);
 
   // Check Node.js version
   const engines = pkg.engines as Record<string, string> | undefined;
   if (engines?.node) {
     const actualNode = engines.node;
-    // Extract major version from engine spec (e.g., ">=20.0.0" -> 20)
-    const actualMajor = parseInt(actualNode.replace(/[>=<^~]/g, "").split(".")[0], 10);
+    // Every major the engine spec names is right to document, for example both
+    // 22 and 24 in "^22.18.0 || >=24.0.0".
+    const actualMajors = new Set(
+      [...actualNode.matchAll(/(?<![\d.])(\d+)(?:\.[\dx*]+)*/g)].map((match) => Number(match[1]))
+    );
 
     // Look for Node version mentions in README
     const nodePatterns = [
-      /Node(?:\.js)?\s*(?:>=?\s*)?v?([\d.]+)/gi,
-      /node\s*(?:>=?\s*)?v?([\d.]+)/gi,
-      /requires?\s+Node(?:\.js)?\s*v?([\d.]+)/gi,
+      /Node(?:\.js)?\s*(?:>=?\s*)?v?(\d+(?:\.\d+)*)/gi,
+      /node\s*(?:>=?\s*)?v?(\d+(?:\.\d+)*)/gi,
+      /requires?\s+Node(?:\.js)?\s*v?(\d+(?:\.\d+)*)/gi,
     ];
 
     const seenDocumented = new Set<string>();
@@ -120,16 +175,20 @@ export async function analyzeVersionMismatches(repoPath: string): Promise<Versio
         const documentedMajor = parseInt(documented.split(".")[0], 10);
 
         // Skip duplicates
-        if (seenDocumented.has(documented)) continue;
+        if (seenDocumented.has(documented) || !statesRequirement(match)) continue;
         seenDocumented.add(documented);
 
         // Only flag if major versions don't match
-        if (!isNaN(actualMajor) && !isNaN(documentedMajor) && actualMajor !== documentedMajor) {
+        if (
+          actualMajors.size > 0 &&
+          !isNaN(documentedMajor) &&
+          !actualMajors.has(documentedMajor)
+        ) {
           mismatches.push({
             type: "node",
             documented,
             actual: actualNode,
-            location: "README.md",
+            location,
           });
         }
       }
@@ -143,17 +202,17 @@ export async function analyzeVersionMismatches(repoPath: string): Promise<Versio
     // Strip a Corepack integrity suffix (e.g. "pnpm@8.6.0+sha512.<hash>") so the
     // machine-generated hash isn't compared against the README's plain version.
     const version = (rawVersion ?? "").split("+")[0];
-    const managerPattern = new RegExp(`${manager}\\s*(?:>=?\\s*)?v?([\\d.]+)`, "gi");
+    const managerPattern = new RegExp(`${manager}\\s*(?:>=?\\s*)?v?(\\d+(?:\\.\\d+)*)`, "gi");
     const matches = readme.matchAll(managerPattern);
 
     for (const match of matches) {
       const documented = match[1];
-      if (documented !== version) {
+      if (documented !== version && statesRequirement(match)) {
         mismatches.push({
           type: manager === "npm" ? "npm" : "other",
           documented,
           actual: version,
-          location: "README.md",
+          location,
         });
       }
     }
@@ -166,21 +225,21 @@ export async function analyzeVersionMismatches(repoPath: string): Promise<Versio
     if (pyVersionMatch) {
       const actualPython = pyVersionMatch[1];
       const pythonPatterns = [
-        /Python\s*(?:>=?\s*)?v?([\d.]+)/gi,
-        /python\s*(?:>=?\s*)?v?([\d.]+)/gi,
-        /requires?\s+Python\s*v?([\d.]+)/gi,
+        /Python\s*(?:>=?\s*)?v?(\d+(?:\.\d+)*)/gi,
+        /python\s*(?:>=?\s*)?v?(\d+(?:\.\d+)*)/gi,
+        /requires?\s+Python\s*v?(\d+(?:\.\d+)*)/gi,
       ];
 
       for (const pattern of pythonPatterns) {
         const matches = readme.matchAll(pattern);
         for (const match of matches) {
           const documented = match[1];
-          if (!actualPython.includes(documented)) {
+          if (!actualPython.includes(documented) && statesRequirement(match)) {
             mismatches.push({
               type: "python",
               documented,
               actual: actualPython,
-              location: "README.md",
+              location,
             });
           }
         }
@@ -201,40 +260,54 @@ export async function analyzeFrameworkDocs(repoPath: string): Promise<FrameworkI
 
   if (!readme || !pkg) return issues;
 
-  const deps = {
+  const runtimeDeps = {
+    ...((pkg.peerDependencies as Record<string, string>) || {}),
     ...((pkg.dependencies as Record<string, string>) || {}),
+  };
+  const allDeps = {
     ...((pkg.devDependencies as Record<string, string>) || {}),
+    ...runtimeDeps,
   };
 
-  // Major frameworks that should be documented
-  const majorFrameworks: Record<string, string[]> = {
-    react: ["react", "react-dom"],
-    next: ["next", "nextjs", "next.js"],
-    vue: ["vue", "vuejs", "vue.js"],
-    nuxt: ["nuxt", "nuxtjs", "nuxt.js"],
-    angular: ["angular", "@angular/core"],
-    svelte: ["svelte", "sveltekit"],
-    express: ["express", "expressjs"],
-    fastify: ["fastify"],
-    nestjs: ["nest", "nestjs", "@nestjs/core"],
-    prisma: ["prisma", "@prisma/client"],
-    drizzle: ["drizzle", "drizzle-orm"],
-    tailwind: ["tailwind", "tailwindcss"],
-    typescript: ["typescript", "ts"],
-    vitest: ["vitest"],
-    jest: ["jest"],
-    mocha: ["mocha"],
+  // Major frameworks that should be documented: the packages that mean the
+  // project uses one, and the names a README may call it by.
+  const majorFrameworks: Record<
+    string,
+    { packages: string[]; searchTerms: string[]; runtimeOnly?: boolean }
+  > = {
+    react: { packages: ["react"], searchTerms: ["react", "react-dom"] },
+    next: { packages: ["next"], searchTerms: ["next", "nextjs", "next.js"] },
+    vue: { packages: ["vue"], searchTerms: ["vue", "vuejs", "vue.js"] },
+    nuxt: { packages: ["nuxt"], searchTerms: ["nuxt", "nuxtjs", "nuxt.js"] },
+    angular: { packages: ["@angular/core"], searchTerms: ["angular", "@angular/core"] },
+    svelte: { packages: ["svelte", "@sveltejs/kit"], searchTerms: ["svelte", "sveltekit"] },
+    // A web server that is only a dev dependency is a test helper, not the stack.
+    express: { packages: ["express"], searchTerms: ["express", "expressjs"], runtimeOnly: true },
+    fastify: { packages: ["fastify"], searchTerms: ["fastify"], runtimeOnly: true },
+    nestjs: {
+      packages: ["@nestjs/core"],
+      searchTerms: ["nest", "nestjs", "@nestjs/core"],
+      runtimeOnly: true,
+    },
+    prisma: { packages: ["@prisma/client", "prisma"], searchTerms: ["prisma", "@prisma/client"] },
+    drizzle: { packages: ["drizzle-orm"], searchTerms: ["drizzle", "drizzle-orm"] },
+    tailwind: { packages: ["tailwindcss"], searchTerms: ["tailwind", "tailwindcss"] },
+    typescript: { packages: ["typescript"], searchTerms: ["typescript", "ts"] },
+    vitest: { packages: ["vitest"], searchTerms: ["vitest"] },
+    jest: { packages: ["jest"], searchTerms: ["jest"] },
+    mocha: { packages: ["mocha"], searchTerms: ["mocha"] },
   };
 
   const readmeLower = readme.toLowerCase();
 
-  for (const [framework, searchTerms] of Object.entries(majorFrameworks)) {
-    // Check if framework is in dependencies
-    const inDeps = Object.keys(deps).some(
-      (dep) => dep.toLowerCase().includes(framework) || dep.includes(`@${framework}`)
-    );
+  for (const [framework, { packages, searchTerms, runtimeOnly }] of Object.entries(
+    majorFrameworks
+  )) {
+    // Match whole package names: "jest-leak-detector" does not mean Jest.
+    const deps: Record<string, string> = runtimeOnly ? runtimeDeps : allDeps;
+    const installed = packages.find((name) => Object.hasOwn(deps, name));
 
-    if (inDeps) {
+    if (installed) {
       // Check if mentioned in README. Short/ambiguous terms (e.g. "ts", "vue")
       // must match as a whole word — "ts" as a substring appears in "scripts",
       // "tests", etc., which would make the check a false negative for everyone.
@@ -249,7 +322,7 @@ export async function analyzeFrameworkDocs(repoPath: string): Promise<FrameworkI
         issues.push({
           framework,
           status: "missing",
-          version: deps[framework] || deps[`@${framework}/core`],
+          version: deps[installed],
         });
       }
     }
@@ -338,8 +411,10 @@ export async function analyzeCLIDrift(repoPath: string): Promise<CLIDrift[]> {
     }
   }
 
-  // Find documented options not in --help
-  for (const opt of docOptions) {
+  // Find documented options not in --help. The top-level help of a CLI with
+  // subcommands does not list their options, so nothing can be said there.
+  const hasSubcommands = /^\s*(?:available\s+)?commands:/im.test(helpOutput);
+  for (const opt of hasSubcommands ? [] : docOptions) {
     if (!helpOptions.has(opt) && !["help", "version"].includes(opt)) {
       drift.push({
         command: binName,
@@ -449,7 +524,8 @@ export async function analyzeBadges(repoPath: string): Promise<BadgeIssue[]> {
     lineNum++;
     let match;
     while ((match = badgePattern.exec(line)) !== null) {
-      const url = match[1];
+      // CommonMark allows a destination in angle brackets, as in ![x](<https://…>).
+      const url = match[1].replace(/^</, "");
 
       // Check for common badge services
       if (url.includes("shields.io") || url.includes("badge") || url.includes("img.shields")) {
