@@ -1,4 +1,5 @@
 import request from "supertest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { closeLoopbackServers, listenLoopback } from "./helpers/loopback-server.js";
 import { makeRepoFacts } from "./helpers/fixtures.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -388,8 +389,11 @@ describe("web routes analysis lifecycle", () => {
     // Invalid enum values are allowlisted back to safe defaults, so the job
     // still completes rather than erroring on the attacker-supplied payload.
     expect(statusResponse.body.status).toBe("complete");
-    // maxFiles is clamped to the web ceiling (1000), not the 5,000,000 requested.
-    expect(mocks.scanRepositoryFiles).toHaveBeenCalledWith("/tmp/mock-routes-repo", 1000);
+    // maxFiles is clamped to the web ceiling, not the 5,000,000 requested.
+    expect(mocks.scanRepositoryFiles).toHaveBeenCalledWith(
+      "/tmp/mock-routes-repo",
+      DEFAULT_MAX_FILES
+    );
     // fullClone is forced off regardless of the request payload.
     expect(mocks.cloneRepository).toHaveBeenCalledWith(expect.anything(), undefined, false);
   });

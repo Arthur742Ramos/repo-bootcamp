@@ -7,6 +7,7 @@ import { formatDocName, type OutputFormat } from "../formatter.js";
 import { createGitAuthEnvironment, parseGitHubUrl, isWorkingTreeDirty } from "../ingest.js";
 import { runInteractiveMode } from "../interactive.js";
 import type { BootcampConfig } from "../plugins.js";
+import { describePartialScan } from "../partial-scan.js";
 import { ProgressTracker } from "../progress.js";
 import { getRiskEmoji } from "../radar.js";
 import { isLocalPath, resolveRepo, type RepoSource } from "../repo-resolver.js";
@@ -266,6 +267,12 @@ function nextStepFile(emittedFiles: string[]): string | undefined {
   );
 }
 
+/** A partial kit can be wrong, so this goes to stderr even under --quiet. */
+function warnIfPartial(scanResult: ScanResult, maxFiles: number): void {
+  const reason = describePartialScan(scanResult, maxFiles);
+  if (reason) console.error(chalk.yellow(`⚠ This kit will be partial. ${reason}`));
+}
+
 export async function runMainCommand(repoUrl: string, options: BootcampOptions): Promise<void> {
   const quiet = options.quiet === true;
   const progress = new ProgressTracker(options.verbose, quiet);
@@ -386,6 +393,7 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
     progress.succeed(
       `Scanned ${scanResult.files.length} files (${scanResult.keySourceFiles.size} key files read)`
     );
+    warnIfPartial(scanResult, options.maxFiles);
   } catch (error: unknown) {
     progress.fail(`Scan failed: ${(error as Error).message}`);
     await cleanupFailedRun();
@@ -652,6 +660,7 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
           : await scanRepositoryFiles(repoPath, options.maxFiles);
         await updateSourcePathPrefix(repoPath, options.subdir, repoInfo);
         wp.succeed(`Scanned ${newScan.files.length} files`);
+        warnIfPartial(newScan, options.maxFiles);
 
         // Local edits may survive a non-conflicting checkout update. Record
         // HEAD in artifacts, but never cache modified working-tree results.

@@ -6,6 +6,7 @@ import { SOURCE_EXT, isTestFile } from "../cycles.js";
 import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Options accepted by the `bootcamp coupling` command. */
 export interface CouplingCommandOptions {
@@ -134,7 +135,7 @@ export async function runCouplingCommand(
   const top = finiteOr(opts.top, 12, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Coupling analysis failed", async (repoSource) => {
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
     const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
     // An extra entry distinguishes a partial scan from one that exactly fits the cap.
     const scan = scanOpts

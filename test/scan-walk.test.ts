@@ -13,6 +13,7 @@ const io = vi.hoisted(() => ({
   failStat: new Set<string>(),
   deniedStat: new Set<string>(),
   directoryLinks: new Set<string>(),
+  reverseListings: false,
 }));
 vi.mock("fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof import("fs/promises")>();
@@ -31,6 +32,15 @@ vi.mock("fs/promises", async (importOriginal) => {
             } finally {
               await handle.close();
             }
+          },
+        };
+      }
+      if (io.reverseListings) {
+        return {
+          async *[Symbol.asyncIterator]() {
+            const entries = [];
+            for await (const entry of handle) entries.push(entry);
+            yield* entries.sort((a, b) => (a.name < b.name ? 1 : -1));
           },
         };
       }
@@ -85,6 +95,7 @@ afterEach(async () => {
   io.failStat.clear();
   io.deniedStat.clear();
   io.directoryLinks.clear();
+  io.reverseListings = false;
 });
 
 describe("bounded repository walk", () => {
@@ -95,6 +106,16 @@ describe("bounded repository walk", () => {
     expect(files[0].isDirectory).toBe(true);
     expect(io.opened).toEqual([root]);
     expect(io.stated).toEqual([join(root, files[0].path)]);
+  });
+
+  it("keeps the same files at the limit whatever order the filesystem lists them in", async () => {
+    const root = await fixture(["b/1.ts", "b/2.ts", "a/1.ts", "z.ts", "B.ts", "c.ts"]);
+    const expected = ["B.ts", "a", "b", "c.ts", "z.ts", "a/1.ts", "b/1.ts"];
+    for (const reverse of [false, true]) {
+      io.reverseListings = reverse;
+      const files = await walkRepositoryFiles(root, expected.length, []);
+      expect(files.map((file) => file.path)).toEqual(expected);
+    }
   });
 
   it("does not stat remaining files after the limit", async () => {

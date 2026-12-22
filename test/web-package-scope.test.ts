@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import request from "supertest";
 import { access, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -248,7 +249,7 @@ describe("web selected package using contained scans and saved SDK responses", (
       subdir: "",
       focus: "all",
       audience: "all",
-      maxFiles: 1000,
+      maxFiles: DEFAULT_MAX_FILES,
     });
   });
 
@@ -259,7 +260,7 @@ describe("web selected package using contained scans and saved SDK responses", (
       subdir: "",
       focus: "all",
       audience: "all",
-      maxFiles: 200,
+      maxFiles: DEFAULT_MAX_FILES,
     });
     expect(job.result.manifest.repository.branch).toBe("main");
   });
@@ -291,7 +292,7 @@ describe("web selected package using contained scans and saved SDK responses", (
     expect(options.model).toBeUndefined();
     expect(clone.mock.calls[0].slice(1)).toEqual(["feature/app", false]);
     const cacheOptions = readCache.mock.calls[0][2];
-    expect(cacheOptions).toMatchObject({ subdir: "packages/app", maxFiles: 200 });
+    expect(cacheOptions).toMatchObject({ subdir: "packages/app", maxFiles: DEFAULT_MAX_FILES });
     expect(phaseCache.mock.calls.length).toBeGreaterThan(0);
     expect(phaseCache.mock.calls.every((call) => call[3].subdir === "packages/app")).toBe(true);
     const codemap = await request(server).get(`/api/jobs/${job.id}/files/CODEMAP.md?view=preview`);
@@ -324,7 +325,7 @@ describe("web selected package using contained scans and saved SDK responses", (
     expect(rootJob.subdir).toBe("");
     expect(rootJob.result.manifest.options).not.toHaveProperty("subdir");
     expect(analyze.mock.calls[0][0]).toBe(clones[0]);
-    expect(scan.mock.calls[0]).toEqual([clones[0], 200]);
+    expect(scan.mock.calls[0]).toEqual([clones[0], DEFAULT_MAX_FILES]);
     expect(analyze.mock.calls[0][2].readme).toContain("ROOT ONLY");
     await settle((await start("packages/app")).body.jobId);
     expect(readCache.mock.calls[0][2].subdir).toBeUndefined();

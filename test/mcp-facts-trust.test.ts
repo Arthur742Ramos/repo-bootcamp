@@ -1,4 +1,5 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -105,7 +106,7 @@ async function seedCache(repo: string, sha: string, fullName: string, maxFiles: 
     optionSource: {
       focus: "default",
       audience: "default",
-      maxFiles: maxFiles === 200 ? "default" : "cli",
+      maxFiles: maxFiles === DEFAULT_MAX_FILES ? "default" : "cli",
       model: "default",
       style: "default",
     },
@@ -191,7 +192,7 @@ describe("MCP protocol negotiation", () => {
 describe("repo_facts cache reuse", () => {
   it("re-verifies paths in cached facts before returning them", async () => {
     const { repo, sha, fullName } = await createCommittedRepo();
-    await seedCache(repo, sha, fullName, 200);
+    await seedCache(repo, sha, fullName, DEFAULT_MAX_FILES);
     const data = await callFacts(repo);
     expect(data.source).toBe("cache");
     const keyDirs = data.facts.structure.keyDirs.map((dir) => dir.path);
@@ -201,8 +202,8 @@ describe("repo_facts cache reuse", () => {
 
   it("uses an explicit maxFiles for the cache lookup", async () => {
     const { repo, sha, fullName } = await createCommittedRepo();
-    await seedCache(repo, sha, fullName, 200);
-    // A 200-entry cache must not answer a request limited to one file.
+    await seedCache(repo, sha, fullName, DEFAULT_MAX_FILES);
+    // A default-limit cache must not answer a request limited to one file.
     expect((await callFacts(repo, { maxFiles: 1 })).source).toBe("deterministic");
 
     await seedCache(repo, sha, fullName, 1);
@@ -211,7 +212,7 @@ describe("repo_facts cache reuse", () => {
 
   it("skips the cache instead of executing a JS configuration in the working directory", async () => {
     const { repo, sha, fullName } = await createCommittedRepo();
-    await seedCache(repo, sha, fullName, 200);
+    await seedCache(repo, sha, fullName, DEFAULT_MAX_FILES);
     const cwd = await tempDir("bootcamp-mcp-cwd-");
     const marker = join(cwd, "executed.txt");
     await writeFile(

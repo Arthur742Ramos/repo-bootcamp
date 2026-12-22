@@ -8,6 +8,7 @@ import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -210,12 +211,9 @@ function printReport(
  */
 export async function runOwnersCommand(repoUrl: string, opts: OwnersCommandOptions): Promise<void> {
   await withResolvedRepo(repoUrl, opts, "Owners analysis failed", async (repoSource) => {
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
     const { subdir, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
-    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, {
-      probeTruncation: true,
-      ...scanOpts,
-    });
+    const scan = await scanRepositoryFiles(repoSource.path, maxFiles, scanOpts);
     const scanTruncated = scan.scanTruncated === true;
 
     let codeownersContent: string | null = null;

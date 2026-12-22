@@ -1,4 +1,5 @@
 import type { MockInstance } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type { SecurityAnalysis } from "../src/security.js";
@@ -116,7 +117,7 @@ describe("runSecurityCommand", () => {
 
   it("scans the repo, analyzes security, prints a report, and cleans up", async () => {
     await runSecurityCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", DEFAULT_MAX_FILES, undefined);
     expect(analyzeSecurityPatternsMock).toHaveBeenCalled();
     expect(mockCleanup).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalled();
@@ -138,7 +139,7 @@ describe("runSecurityCommand", () => {
 
   it("honors a custom maxFiles", async () => {
     await runSecurityCommand("https://github.com/test/repo", { maxFiles: 50 });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 50, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 50, undefined);
   });
 
   it("emits JSON when --json is set", async () => {

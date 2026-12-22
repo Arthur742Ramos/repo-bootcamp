@@ -5,6 +5,7 @@ import { scanRepositoryFiles } from "../services/clone-service.js";
 import type { ChangeImpact, RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Options accepted by the `bootcamp impact` command. */
 export interface ImpactCommandOptions {
@@ -103,7 +104,7 @@ export async function runImpactCommand(
   const top = finiteOr(opts.top, 10, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Impact analysis failed", async (repoSource) => {
-    const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+    const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
     const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);
     // Read one extra entry to distinguish an exact fit from a partial scan.
     const scan = scanOpts

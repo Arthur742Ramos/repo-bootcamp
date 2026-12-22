@@ -461,15 +461,36 @@ describe("scanRepo", () => {
       await writeFile(join(root, "package.json"), JSON.stringify({ name: "sentinel" }));
       const original = await scanRepo(root, 1);
       expect(original.files).toHaveLength(1);
-      expect(original).not.toHaveProperty("scanTruncated");
-      expect(await scanRepo(root, 1, { probeTruncation: true })).toEqual({
-        ...original,
-        scanTruncated: true,
-      });
-      const complete = await scanRepo(root, 2, { probeTruncation: true });
+      expect(original.scanTruncated).toBe(true);
+      const complete = await scanRepo(root, 2);
       expect(complete.scanTruncated).toBe(false);
       expect(complete.files).toHaveLength(2);
       expect(complete.stack).not.toEqual(original.stack);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not take the stack from samples, templates, or fixtures", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bootcamp-ingest-samples-"));
+    try {
+      const write = async (path: string) => {
+        await mkdir(join(root, path, ".."), { recursive: true });
+        await writeFile(join(root, path), "");
+      };
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "tooling" }));
+      await write("packages/create-app/template-svelte/svelte.config.js");
+      await write("playground/html/vite.config.js");
+      await write("test/fixtures/site/next.config.js");
+      const samplesOnly = await scanRepo(root, 100);
+      expect(samplesOnly.stack.frameworks).toEqual([]);
+      expect(samplesOnly.stack.buildSystem).toBe("npm");
+
+      await write("packages/site/svelte.config.js");
+      await write("packages/site/vite.config.js");
+      const withProject = await scanRepo(root, 100);
+      expect(withProject.stack.frameworks).toEqual(["SvelteKit"]);
+      expect(withProject.stack.buildSystem).toBe("Vite");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

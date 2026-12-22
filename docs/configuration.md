@@ -19,7 +19,7 @@ export default {
     focus: "all",
     style: "oss",
     model: "claude-sonnet-4.6",
-    maxFiles: 200,
+    maxFiles: 50000,
   },
   customStyle: {
     emoji: true,

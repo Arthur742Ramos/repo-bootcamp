@@ -1,4 +1,5 @@
 import { useMemoryClipboard } from "../helpers/browser-clipboard.js";
+import { DEFAULT_MAX_FILES } from "../../src/scan-limits.js";
 import { expect, test, type Page } from "@playwright/test";
 import { getIndexHtml } from "../../src/web/templates.js";
 
@@ -14,7 +15,13 @@ const requested = {
   audience: "frontend",
   maxFiles: 37,
 };
-const defaults = { branch: "", subdir: "", focus: "all", audience: "all", maxFiles: 200 };
+const defaults = {
+  branch: "",
+  subdir: "",
+  focus: "all",
+  audience: "all",
+  maxFiles: DEFAULT_MAX_FILES,
+};
 
 function complete(options: typeof requested) {
   return {

@@ -6,6 +6,7 @@ import { detectCyclesInImportGraph, type Cycle } from "../cycles.js";
 import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /** Options accepted by the `bootcamp cycles` command. */
 export interface CyclesCommandOptions {
@@ -80,7 +81,7 @@ function printReport(
 export async function runCyclesCommand(repoUrl: string, opts: CyclesCommandOptions): Promise<void> {
   const maxCycles = finiteOr(opts.maxCycles, 0, { min: 0 });
 
-  const maxFiles = finiteOr(opts.maxFiles, 500, { min: 1 });
+  const maxFiles = finiteOr(opts.maxFiles, DEFAULT_MAX_FILES, { min: 1 });
 
   await withResolvedRepo(repoUrl, opts, "Cycle analysis failed", async (repoSource) => {
     const { scanRoot, scanOpts } = await resolveCommandScanScope(repoSource.path, opts);

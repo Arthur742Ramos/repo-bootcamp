@@ -22,6 +22,7 @@ import { computeCodebaseMetrics, generateMetricsDocs, type CodebaseMetrics } fro
 import { computeRepoHealth, generateHealthDocs, type RepoHealth } from "../health.js";
 import { loadPlugins, runPlugins, type BootcampConfig, type StyleConfig } from "../plugins.js";
 import type { FormatterPlugin, OutputTargetPlugin } from "../plugin-api.js";
+import { describePartialScan, withPartialScanNotice } from "../partial-scan.js";
 import { ProgressTracker } from "../progress.js";
 import { generateRadarDocs } from "../radar.js";
 import { generateSecurityDocs, type SecurityAnalysis } from "../security.js";
@@ -464,6 +465,15 @@ export async function prepareOutputDocuments({
     });
   }
 
+  // The overview is rendered last, so it gets the same notice there. A diff
+  // compares Git revisions and does not depend on the scan.
+  const partialReason = describePartialScan(scanResult, options.maxFiles);
+  for (const doc of documents) {
+    if (doc !== overview && doc.name.endsWith(".md") && doc.name !== "DIFF.md") {
+      doc.content = withPartialScanNotice(doc.content, partialReason);
+    }
+  }
+
   for (const doc of pluginDocs) {
     documents.push(doc);
   }
@@ -502,7 +512,7 @@ export async function prepareOutputDocuments({
       ),
       navigationMarkers,
     });
-  overview.content = renderOverview(includedDocuments);
+  overview.content = withPartialScanNotice(renderOverview(includedDocuments), partialReason);
   const escapedMarkers = navigationMarkers.map((marker) =>
     marker.replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   );

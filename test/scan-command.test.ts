@@ -1,4 +1,5 @@
 import type { MockInstance } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type { RepoHealth } from "../src/health.js";
@@ -237,7 +238,7 @@ describe("runScanCommand", () => {
       await run;
       expect(mockExit).not.toHaveBeenCalled();
     }
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 1, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 1, undefined);
     expect(JSON.parse(String(logSpy.mock.calls[0]?.[0])).scanTruncated).toBe(true);
     expect(mockCleanup).toHaveBeenCalled();
   });
@@ -363,8 +364,7 @@ describe("runScanCommand", () => {
       json: true,
       exclude: ["dist/**", "fixtures/**"],
     });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, {
-      probeTruncation: true,
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", DEFAULT_MAX_FILES, {
       exclude: ["dist/**", "fixtures/**"],
     });
 

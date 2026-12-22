@@ -10,6 +10,7 @@ import {
   scanRepositoryFiles,
 } from "../services/clone-service.js";
 import type { RepoInfo, ScanResult } from "../types.js";
+import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /**
  * Run ask command - standalone Q&A mode.
@@ -102,7 +103,14 @@ export async function runAskCommand(
   let failureLabel = "Scan failed";
   try {
     status(chalk.gray("Scanning files..."));
-    const scanResult: ScanResult = await scanRepositoryFiles(repoPath, 200);
+    const scanResult: ScanResult = await scanRepositoryFiles(repoPath, DEFAULT_MAX_FILES);
+    if (scanResult.scanTruncated) {
+      status(
+        chalk.yellow(
+          `Scanned the first ${DEFAULT_MAX_FILES} files and directories; the file list is partial.`
+        )
+      );
+    }
     failureLabel = oneShot ? "Ask failed" : "Interactive mode failed";
     if (oneShot) {
       // quickAsk streams the answer to stdout and returns it — no REPL, no transcript.

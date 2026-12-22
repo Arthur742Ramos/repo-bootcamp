@@ -55,6 +55,7 @@ import { startServer } from "./web/server.js";
 import { startMcpServer } from "./mcp.js";
 import { getFlagValue, hasFlag } from "./utils.js";
 import pkg from "../package.json" with { type: "json" };
+import { DEFAULT_MAX_FILES } from "./scan-limits.js";
 
 const VERSION = pkg.version;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -341,12 +342,12 @@ function parsePositiveCount(value: string): number {
 
 function getReportMaxFiles(options: { maxFiles?: number }): number {
   // Commander may parse a report's shared option on the root command. Use
-  // only its explicit value, never the root generation default of 200.
+  // only its explicit value, not the root command's default.
   const rootLimit =
     program.getOptionValueSource("maxFiles") === "cli"
       ? program.opts<MainActionOptions>().maxFiles
       : undefined;
-  return options.maxFiles ?? rootLimit ?? 500;
+  return options.maxFiles ?? rootLimit ?? DEFAULT_MAX_FILES;
 }
 
 function getReportSubdir(options: { subdir?: string }): string | undefined {
@@ -482,7 +483,7 @@ function registerScanCommand(config: {
       70
     )
     .option("--json", config.jsonHelp)
-    .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
+    .option("-m, --max-files <number>", "Maximum files and directories to scan", parsePositiveCount)
     .option("--keep-temp", "Keep temporary clone directory")
     .option("-v, --verbose", "Show detailed output")
     .action(async (repoUrl: string, rawOpts) => {
@@ -554,7 +555,12 @@ program
   .option("-a, --audience <audience>", "Target audience: all, backend, frontend, sre", "all")
   .option("-o, --output <dir>", "Output directory")
   .option("--format <format>", "Output format: markdown, html, pdf", "markdown")
-  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount, 200)
+  .option(
+    "-m, --max-files <number>",
+    "Maximum files and directories to scan",
+    parsePositiveCount,
+    DEFAULT_MAX_FILES
+  )
   .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
   .option("--no-clone", "Use a local directory path instead of cloning")
   .option("--keep-temp", "Keep temporary clone directory")
@@ -626,7 +632,7 @@ program
       audience: opts.audience as BootcampOptions["audience"],
       output: opts.output || "",
       format: (opts.format || "markdown") as OutputFormat,
-      maxFiles: opts.maxFiles ?? 200,
+      maxFiles: opts.maxFiles ?? DEFAULT_MAX_FILES,
       noClone: isNegativeOptionEnabled(opts, "noClone", "clone"),
       verbose: opts.verbose || false,
       quiet: opts.quiet || false,
@@ -975,7 +981,7 @@ program
     50
   )
   .option("--json", "Output the radar report as JSON for machine consumption")
-  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
+  .option("-m, --max-files <number>", "Maximum files and directories to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
@@ -1023,7 +1029,7 @@ program
     parsePositiveCount,
     10
   )
-  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
+  .option("-m, --max-files <number>", "Maximum files and directories to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, file: string | undefined, rawOpts) => {
@@ -1065,7 +1071,7 @@ program
   )
   .option("--json", "Output the coupling map as JSON for machine consumption")
   .option("--top <number>", "How many entries to show per section", parsePositiveCount, 12)
-  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
+  .option("-m, --max-files <number>", "Maximum files and directories to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
@@ -1124,7 +1130,7 @@ program
     },
     0
   )
-  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
+  .option("-m, --max-files <number>", "Maximum files and directories to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {
@@ -1166,7 +1172,7 @@ program
     []
   )
   .option("--json", "Output the ownership map as JSON for machine consumption")
-  .option("-m, --max-files <number>", "Maximum files to scan", parsePositiveCount)
+  .option("-m, --max-files <number>", "Maximum files and directories to scan", parsePositiveCount)
   .option("--keep-temp", "Keep temporary clone directory")
   .option("-v, --verbose", "Show detailed output")
   .action(async (repoUrl: string, rawOpts) => {

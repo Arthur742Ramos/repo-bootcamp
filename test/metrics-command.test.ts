@@ -1,4 +1,5 @@
 import type { MockInstance } from "vitest";
+import { DEFAULT_MAX_FILES } from "../src/scan-limits.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 import type { CodebaseMetrics } from "../src/metrics.js";
@@ -101,7 +102,7 @@ describe("runMetricsCommand", () => {
 
   it("scans the repo, computes metrics, prints a report, and cleans up", async () => {
     await runMetricsCommand("https://github.com/test/repo", {});
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", DEFAULT_MAX_FILES, undefined);
     expect(computeCodebaseMetricsMock).toHaveBeenCalled();
     expect(mockCleanup).toHaveBeenCalled();
     expect(logSpy).toHaveBeenCalled();
@@ -109,17 +110,17 @@ describe("runMetricsCommand", () => {
 
   it("honors a custom maxFiles", async () => {
     await runMetricsCommand("https://github.com/test/repo", { maxFiles: 123 });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 123, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 123, undefined);
   });
 
-  it("falls back to 500 for a NaN or non-positive maxFiles so the scan cap is never disabled", async () => {
-    // A NaN survives `?? 500`, so `files.length >= NaN` would silently disable
-    // the cap — finiteOr guards against it and restores the 500 default.
+  it("falls back to the default for a NaN or non-positive maxFiles so the scan cap is never disabled", async () => {
+    // A NaN survives `??`, so `files.length >= NaN` would silently disable
+    // the cap — finiteOr guards against it and restores the default.
     await runMetricsCommand("https://github.com/test/repo", { maxFiles: Number("nope") });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", DEFAULT_MAX_FILES, undefined);
     scanMock.mockClear();
     await runMetricsCommand("https://github.com/test/repo", { maxFiles: 0 });
-    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", 500, { probeTruncation: true });
+    expect(scanMock).toHaveBeenCalledWith("/tmp/cloned-repo", DEFAULT_MAX_FILES, undefined);
   });
 
   it("emits JSON when --json is set", async () => {
