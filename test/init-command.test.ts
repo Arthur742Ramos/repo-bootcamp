@@ -17,6 +17,7 @@ vi.mock("fs/promises", () => ({
   access: (...args: any[]) => accessMock(...args),
 }));
 
+import { getStyleConfig, STYLE_PACK_NAMES } from "../src/plugins.js";
 import { runInitCommand, buildInitConfig } from "../src/commands/init-command.js";
 
 describe("buildInitConfig", () => {
@@ -29,6 +30,12 @@ describe("buildInitConfig", () => {
   it("presets the chosen style pack", () => {
     const parsed = JSON.parse(buildInitConfig("corporate"));
     expect(parsed.style).toBe("corporate");
+  });
+
+  it.each(STYLE_PACK_NAMES)("leaves the %s style and the AI instructions as they are", (style) => {
+    const parsed = JSON.parse(buildInitConfig(style));
+    expect(getStyleConfig(parsed.style, parsed.customStyle)).toEqual(getStyleConfig(style));
+    expect(parsed.prompts.system).toBeUndefined();
   });
 });
 

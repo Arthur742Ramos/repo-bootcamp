@@ -21,6 +21,7 @@ export default {
     model: "claude-sonnet-4.6",
     maxFiles: 50000,
   },
+  // Overrides parts of the style chosen above
   customStyle: {
     emoji: true,
     firstTasksCount: 10,
@@ -32,7 +33,9 @@ export default {
   },
   plugins: [],
   prompts: {
-    system: "You are a helpful assistant for onboarding developers.",
+    // Replaces the built-in instructions for the AI. To add to them instead,
+    // use .bootcamp-prompts.md (below).
+    // system: "You are a helpful assistant for onboarding developers.",
   },
   output: {
     excludeDocs: ["RUNBOOK.md"],
