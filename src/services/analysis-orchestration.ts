@@ -296,6 +296,8 @@ export interface PrepareOutputDocumentsResult {
   metrics: CodebaseMetrics;
   health: RepoHealth;
   outputTargets: OutputTargetPlugin[];
+  /** Why the requested comparison is missing from the documents. */
+  compareError?: string;
 }
 
 export async function prepareOutputDocuments({
@@ -336,12 +338,15 @@ export async function prepareOutputDocuments({
   );
 
   let diffSummary: DiffSummary | null = null;
+  let compareError: string | undefined;
   if (options.compare) {
     try {
       progress.update("Analyzing diff...");
       diffSummary = await analyzeDiff(repositoryRoot ?? repoPath, options.compare, "HEAD");
     } catch (error: unknown) {
-      console.log(chalk.yellow(`  Warning: Could not generate diff: ${(error as Error).message}`));
+      // stdout carries only the output path under --quiet.
+      compareError = getErrorMessage(error);
+      console.error(chalk.yellow(`  Warning: Could not generate DIFF.md: ${compareError}`));
     }
   }
 
@@ -608,5 +613,6 @@ export async function prepareOutputDocuments({
     metrics,
     health,
     outputTargets: pluginOutputTargets,
+    ...(compareError ? { compareError } : {}),
   };
 }

@@ -400,16 +400,27 @@ async function detectBreakingChanges(
     try {
       const diff = await getFileDiff(repoPath, baseRef, headRef, file);
 
-      const removedExports = diff
-        .split("\n")
+      const lines = diff.split("\n");
+      const exportName =
+        /export\s+(?:const|(?:async\s+)?function|(?:abstract\s+)?class|type|interface)\s+(\w+)/;
+      // A changed signature shows the old line as removed and the new one as
+      // added, so a name that is still exported was not removed.
+      const stillExported = new Set(
+        lines
+          .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+          .flatMap((line) => {
+            const list = /export\s+(?:type\s+)?\{([^}]*)\}/.exec(line)?.[1];
+            if (list === undefined) return exportName.exec(line)?.[1] ?? [];
+            return list.split(",").map((item) => item.trim().split(/\s+/).at(-1) ?? "");
+          })
+      );
+      const removedExports = lines
         .filter((line) => line.startsWith("-") && !line.startsWith("---"))
-        .filter((line) => /export\s+(const|function|class|type|interface)/.test(line));
+        .flatMap((line) => exportName.exec(line)?.[1] ?? [])
+        .filter((name) => !stillExported.has(name));
 
-      for (const line of removedExports.slice(0, MAX_REMOVED_EXPORTS_PER_FILE)) {
-        const match = line.match(/export\s+(?:const|function|class|type|interface)\s+(\w+)/);
-        if (match) {
-          breakingChanges.push(`Removed export: ${match[1]} in ${diffPathDescription(file)}`);
-        }
+      for (const name of removedExports.slice(0, MAX_REMOVED_EXPORTS_PER_FILE)) {
+        breakingChanges.push(`Removed export: ${name} in ${diffPathDescription(file)}`);
       }
     } catch (err: unknown) {
       console.debug?.(
@@ -604,6 +615,26 @@ export async function fetchPullRequestRefs(
 }
 
 /**
+ * Find a public ref in a checkout. A clone keeps other branches only as
+ * `origin/<name>`, so fall back to that. Returns null when neither exists.
+ */
+async function resolveComparisonRef(repoPath: string, ref: string): Promise<string | null> {
+  for (const candidate of [ref, `origin/${ref}`]) {
+    try {
+      await execFileAsync(
+        "git",
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", `${candidate}^{commit}`],
+        { cwd: repoPath }
+      );
+      return candidate;
+    } catch {
+      // Not this spelling.
+    }
+  }
+  return null;
+}
+
+/**
  * Analyze diff between two refs.
  * Reads package.json once at each ref and shares with all consumers.
  * @param repoPath - Path to the git repository
@@ -618,7 +649,13 @@ export async function analyzeDiff(
 ): Promise<DiffSummary> {
   // Use the same merge-base snapshot for files, manifests, environment and exports.
   // Keep public ref labels in the returned summary instead of exposing the internal SHA.
-  const comparisonBase = await findCompleteMergeBase(repoPath, baseRef, headRef);
+  const resolvedBase = await resolveComparisonRef(repoPath, baseRef);
+  if (!resolvedBase) {
+    throw new Error(
+      `Cannot compare with ${JSON.stringify(baseRef)}: no branch, tag or commit with that name was found in this checkout. Verify the refs and fetch their history.`
+    );
+  }
+  const comparisonBase = await findCompleteMergeBase(repoPath, resolvedBase, headRef);
   if (!comparisonBase) {
     throw new Error(
       "Cannot compare refs: no common ancestor available with sufficiently complete history. Verify the refs and fetch their history (or retry with --full-clone)."
