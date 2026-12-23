@@ -8,6 +8,7 @@ import { promisify } from "util";
 import type { DiffSummary, RepoInfo } from "./types.js";
 import { packageScriptCommand } from "./package-script-command.js";
 import { isMultilineCode, markdownCodeBlock, markdownCodeSpan } from "./markdown-code.js";
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

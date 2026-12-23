@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
 - Stop the config from `bootcamp init` replacing the built-in AI instructions and overriding the emoji and starter-task settings of the chosen style.
 
+### Security
+
+- Run no code from the projects being analyzed. `docs` starts a project's own CLI only for a local path, `preflight` probes only known package managers, and on Windows programs such as `git` are never taken from the project's folder.
+
 ## [2.1.0] - 2026-12-16
 
 ### Added

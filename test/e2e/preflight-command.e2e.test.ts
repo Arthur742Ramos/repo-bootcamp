@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "fs/promises";
+import { chmod, mkdtemp, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -55,6 +55,20 @@ describe("preflight command", () => {
     },
     60_000
   );
+
+  it("does not run a file that the project names as its package manager", async () => {
+    const repoPath = await repoWith({
+      "package.json": JSON.stringify({ packageManager: "./tool@1.2.3" }),
+      tool: "#!/bin/sh\ntouch ran\necho 1.2.3\n",
+    });
+    await chmod(join(repoPath, "tool"), 0o755);
+    const result = await runCli(["preflight", ".", "--json"], {}, 60_000, repoPath);
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout).checks).toEqual([
+      expect.objectContaining({ tool: "./tool", installed: null, status: "unknown" }),
+    ]);
+    expect(await readdir(repoPath)).not.toContain("ran");
+  }, 60_000);
 
   it("checks the local machine against the repo's declared Node version (satisfied)", async () => {
     // The test runner uses Node >= 20, so `engines.node: >=20` is satisfied.

@@ -50,7 +50,7 @@ export async function runDocsCommand(
   await withResolvedRepo(repoUrl, opts, "Documentation analysis failed", async (repoSource) => {
     console.log(chalk.dim(`Analyzing: ${repoSource.repoInfo.fullName}`));
     const { scanRoot: repoPath } = await resolveCommandScanScope(repoSource.path, opts);
-    let analysis = await analyzeDocumentation(repoPath);
+    let analysis = await analyzeDocumentation(repoPath, { runProjectCli: local });
     if (analysis.readmeUnavailable) return reportUnavailableReadme(opts.check);
 
     console.log(chalk.bold("\n📋 Analysis Results\n"));
@@ -118,6 +118,14 @@ export async function runDocsCommand(
       console.log();
     }
 
+    if (!local) {
+      console.log(
+        chalk.dim(
+          "CLI flags were not checked, because that runs the project's code. Check them from a local checkout you trust.\n"
+        )
+      );
+    }
+
     console.log(chalk.bold("Summary:"));
     if (analysis.summary.errors > 0) {
       console.log(chalk.red(`   ❌ ${analysis.summary.errors} error(s)`));
@@ -150,7 +158,7 @@ export async function runDocsCommand(
       }
 
       if (fixResult.changesApplied > 0) {
-        analysis = await analyzeDocumentation(repoPath);
+        analysis = await analyzeDocumentation(repoPath, { runProjectCli: local });
         if (analysis.readmeUnavailable) return reportUnavailableReadme(opts.check);
         if (!analysis.isStale) {
           console.log(chalk.green("   ✅ Documentation is up to date after fixes!"));

@@ -56,6 +56,7 @@ import { startMcpServer } from "./mcp.js";
 import { expandCollidingShortOptions, getErrorMessage, getFlagValue, hasFlag } from "./utils.js";
 import pkg from "../package.json" with { type: "json" };
 import { DEFAULT_MAX_FILES } from "./scan-limits.js";
+import "./program-lookup.js";
 
 const VERSION = pkg.version;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;

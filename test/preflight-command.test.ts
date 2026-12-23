@@ -175,6 +175,22 @@ describe("gatherRequirements", () => {
     expect(byTool["Go"]).toMatchObject({ required: "1.21", source: "go.mod" });
   });
 
+  it.each(["./tool", "/opt/tool", "some-program"])(
+    "never runs %s, which a project names as its package manager",
+    async (name) => {
+      const dir = await repoWith({
+        "package.json": JSON.stringify({ name: "x", packageManager: `${name}@1.2.3` }),
+      });
+      expect(await gatherRequirements(dir)).toEqual([
+        expect.objectContaining({
+          tool: name,
+          commands: [],
+          problem: expect.stringContaining("was not run"),
+        }),
+      ]);
+    }
+  );
+
   it("collects an indented Go requirement on its own CRLF line", async () => {
     const dir = await repoWith({
       "go.mod": "module example.org/fixture\r\n\r\n \tgo\t1.24.0 // minimum\r\n",

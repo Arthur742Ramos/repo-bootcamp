@@ -9,6 +9,7 @@ import type { RepoProvider } from "../types.js";
 import { finiteOr } from "../utils.js";
 import { resolveCommandScanScope, withResolvedRepo } from "./_shared.js";
 import { DEFAULT_MAX_FILES } from "../scan-limits.js";
+import "../program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

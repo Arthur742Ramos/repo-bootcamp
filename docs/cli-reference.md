@@ -151,6 +151,10 @@ bootcamp docs ./my-repo --check
 If no readable, nonempty README is available, drift cannot be checked and
 `--check` exits nonzero. `--fix` does not create a README.
 
+CLI flags are compared by running the project's own CLI with `--help`. That happens
+only for a local path, so use one only for code you trust. A repository URL is
+analyzed without running any of its code.
+
 Flags version mismatches, undocumented frameworks/prerequisites, CLI drift, and
 broken badges. Pair `--check` with `--fix` to apply available repairs, then fail
 the gate only if issues remain. `--fix` requires a local checkout so repairs are

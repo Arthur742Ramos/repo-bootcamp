@@ -135,7 +135,9 @@ describe("docs command gate and clone lifecycle", () => {
     mocks.analyze.mockResolvedValueOnce(analysis(true)).mockResolvedValueOnce(analysis(false));
     await runDocsCommand(".", { check: true, fix: true });
     expect(mocks.analyze).toHaveBeenCalledTimes(2);
-    expect(mocks.analyze).toHaveBeenNthCalledWith(2, "/local/docs-fixture");
+    expect(mocks.analyze).toHaveBeenNthCalledWith(2, "/local/docs-fixture", {
+      runProjectCli: true,
+    });
     expect(logSpy.mock.calls.flat().join("\n")).toContain("up to date after fixes");
     expect(exitSpy).not.toHaveBeenCalled();
     expect(mocks.cleanup).toHaveBeenCalledOnce();

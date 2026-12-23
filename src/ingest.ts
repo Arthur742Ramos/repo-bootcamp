@@ -25,6 +25,7 @@ import { resolveScopedPackageManager } from "./scoped-package-manager.js";
 import { walkRepositoryFiles } from "./scan-walk.js";
 import { resolveScanRoot } from "./services/scan-scope.js";
 import frameworkMaps from "./data/framework-maps.json" with { type: "json" };
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/;

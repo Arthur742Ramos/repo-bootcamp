@@ -11,6 +11,7 @@ import { promisify } from "util";
 import { watch as fsWatch, type FSWatcher, type WatchOptions as FsWatchOptions } from "fs";
 import { join } from "path";
 import chalk from "chalk";
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

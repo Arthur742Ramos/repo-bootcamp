@@ -54,6 +54,13 @@ describe("runDocsCommand", () => {
     expect(mockCleanup).toHaveBeenCalled();
   });
 
+  it("runs the project's own CLI only for a local path", async () => {
+    await runDocsCommand("https://github.com/test/repo", {});
+    expect(mockAnalyze).toHaveBeenLastCalledWith(expect.any(String), { runProjectCli: false });
+    await runDocsCommand("./my-repo", {});
+    expect(mockAnalyze).toHaveBeenLastCalledWith(expect.any(String), { runProjectCli: true });
+  });
+
   it("handles stale docs with --check and exits 1", async () => {
     mockAnalyze.mockResolvedValueOnce({
       versionMismatches: [{ type: "node", documented: "16", actual: "18", location: "README.md" }],

@@ -9,6 +9,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { readFile, writeFile, unlink, access } from "fs/promises";
 import { join } from "path";
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

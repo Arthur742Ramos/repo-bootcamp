@@ -13,6 +13,7 @@ import { withResolvedRepo } from "./_shared.js";
 import { normalizeScanScope } from "../services/config-resolution.js";
 import { resolveScanRoot } from "../services/scan-scope.js";
 import type { RepoProvider } from "../types.js";
+import "../program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -102,9 +103,13 @@ async function readText(repoPath: string, name: string): Promise<string | null> 
   }
 }
 
+/** The only package managers whose version is probed, whatever a project names. */
+const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
+
 function pmUrl(name: string): string {
   if (name === "pnpm") return "https://pnpm.io/installation";
   if (name === "yarn") return "https://yarnpkg.com/getting-started/install";
+  if (name === "bun") return "https://bun.sh/docs/installation";
   return "https://www.npmjs.com/get-npm";
 }
 
@@ -229,11 +234,14 @@ export async function gatherRequirements(repoPath: string): Promise<ToolRequirem
     if (name) {
       reqs.push({
         tool: name,
-        commands: [name],
+        commands: PACKAGE_MANAGERS.includes(name) ? [name] : [],
         versionArgs: ["--version"],
         required: (ver ?? "").split("+")[0] || "*",
         source: "package.json packageManager",
         installUrl: pmUrl(name),
+        ...(PACKAGE_MANAGERS.includes(name)
+          ? {}
+          : { problem: "Not a known package manager, so it was not run; check it manually." }),
       });
     }
   } else if (pkg?.engines) {
@@ -682,7 +690,7 @@ export async function runPreflightCommand(
     const reqs = await gatherRequirements(selectedRoot);
     const results: PreflightResult[] = [];
     for (const req of reqs) {
-      if (req.kind) {
+      if (req.kind || req.problem) {
         results.push(await evaluateInventory(req));
       } else {
         const installed = await probeVersion(req.commands, req.versionArgs);
