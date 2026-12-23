@@ -1,3 +1,4 @@
+import { existsSync } from "fs";
 import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -38,6 +39,20 @@ describe("docs-analyzer correctness", () => {
     const mismatches = await analyzeVersionMismatches(dir);
     expect(mismatches.some((m) => (m.actual ?? "").includes("sha512"))).toBe(false);
   });
+
+  it("does not run the project's code unless asked", async () => {
+    const dir = await repoWith({
+      "package.json": JSON.stringify({ name: "mytool", bin: "cli.js" }),
+      "cli.js":
+        "require('fs').writeFileSync(require('path').join(__dirname, 'ran'), ''); console.log('--verbose');\n",
+      "README.md": "# mytool\n\n```\nmytool run\n```\n",
+    });
+    expect((await analyzeDocumentation(dir)).cliDrift).toEqual([]);
+    expect(existsSync(join(dir, "ran"))).toBe(false);
+
+    expect((await analyzeDocumentation(dir, { runProjectCli: true })).cliDrift).toHaveLength(1);
+    expect(existsSync(join(dir, "ran"))).toBe(true);
+  }, 30_000);
 
   it("flags undocumented TypeScript even when README contains 'scripts'/'tests' (no 'ts' substring false-negative)", async () => {
     const dir = await repoWith({

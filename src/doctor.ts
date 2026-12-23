@@ -16,6 +16,7 @@ import { isMermaidCliAvailable } from "./diagrams.js";
 import { getCacheDir, listCacheEntries } from "./cache.js";
 import { formatBytes } from "./metrics.js";
 import pkg from "../package.json" with { type: "json" };
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

@@ -9,6 +9,7 @@ import chalk from "chalk";
 import type { FirstTask, RepoInfo } from "./types.js";
 import { buildBlobUrl, sourcePathCode } from "./source-links.js";
 import { parseGitHubUrl } from "./ingest.js";
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

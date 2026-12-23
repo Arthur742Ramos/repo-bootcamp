@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "path";
 import { execFile, spawn } from "child_process";
 import { promisify } from "util";
 import { isPathInsideDir } from "../utils.js";
+import "../program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

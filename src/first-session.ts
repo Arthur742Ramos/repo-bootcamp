@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join } from "path";
 import { promisify } from "util";
 
 import type { RepoSource } from "./repo-resolver.js";
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

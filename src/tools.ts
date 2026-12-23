@@ -11,6 +11,7 @@ import { isAbsolute, join, relative, resolve } from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { SKIP_DIRS, toPosixPath, isPathInsideDir } from "./utils.js";
+import "./program-lookup.js";
 
 const execFileAsync = promisify(execFile);
 

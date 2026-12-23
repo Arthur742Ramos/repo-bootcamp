@@ -14,6 +14,7 @@ import { join } from "path";
 import { execFileSync } from "child_process";
 import { README_NAMES } from "./utils.js";
 import { readContainedFileOrNull } from "./fs-safe.js";
+import "./program-lookup.js";
 
 export interface VersionMismatch {
   type: "node" | "python" | "npm" | "other";
@@ -332,7 +333,10 @@ export async function analyzeFrameworkDocs(repoPath: string): Promise<FrameworkI
 }
 
 /**
- * Analyze CLI documentation drift
+ * Analyze CLI documentation drift.
+ *
+ * This runs the project's own CLI with `--help`. Call it only for a checkout
+ * whose code the user already trusts, never for a repository just cloned.
  */
 export async function analyzeCLIDrift(repoPath: string): Promise<CLIDrift[]> {
   const drift: CLIDrift[] = [];
@@ -554,9 +558,13 @@ export async function analyzeBadges(repoPath: string): Promise<BadgeIssue[]> {
 }
 
 /**
- * Run full docs analysis on a repository
+ * Run full docs analysis on a repository. The project's own code is run, to read
+ * its CLI help, only when `runProjectCli` is set.
  */
-export async function analyzeDocumentation(repoPath: string): Promise<DocsAnalysisResult> {
+export async function analyzeDocumentation(
+  repoPath: string,
+  options: { runProjectCli?: boolean } = {}
+): Promise<DocsAnalysisResult> {
   if ((await getReadme(repoPath)) === null) {
     return {
       readmeUnavailable: true,
@@ -574,7 +582,7 @@ export async function analyzeDocumentation(repoPath: string): Promise<DocsAnalys
     await Promise.all([
       analyzeVersionMismatches(repoPath),
       analyzeFrameworkDocs(repoPath),
-      analyzeCLIDrift(repoPath),
+      options.runProjectCli ? analyzeCLIDrift(repoPath) : [],
       analyzePrerequisites(repoPath),
       analyzeBadges(repoPath),
     ]);
