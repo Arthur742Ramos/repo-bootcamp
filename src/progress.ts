@@ -53,6 +53,7 @@ export class ProgressTracker {
   private toolCalls: { name: string; timestamp: number }[] = [];
   private updateInterval: NodeJS.Timeout | null = null;
   private lastMessage: string = "";
+  private phaseLabel: string = "";
   private verbose: boolean;
   private quiet: boolean;
 
@@ -71,9 +72,9 @@ export class ProgressTracker {
   }
 
   /**
-   * Start a new phase
+   * Start a new phase. `label` replaces the phase's usual name.
    */
-  startPhase(phase: ProgressPhase, detail?: string): void {
+  startPhase(phase: ProgressPhase, detail?: string, label = PHASE_LABELS[phase]): void {
     // Stop any existing interval
     this.stopInterval();
 
@@ -81,7 +82,7 @@ export class ProgressTracker {
     this.phaseStartTime = Date.now();
     this.lastMessage = detail || "";
 
-    const label = PHASE_LABELS[phase];
+    this.phaseLabel = label;
     const icon = PHASE_ICONS[phase];
     const text = detail ? `${icon} ${label}: ${detail}` : `${icon} ${label}...`;
 
@@ -119,7 +120,7 @@ export class ProgressTracker {
 
     const elapsed = formatElapsed(Date.now() - this.phaseStartTime);
     const icon = PHASE_ICONS[this.currentPhase];
-    const label = PHASE_LABELS[this.currentPhase];
+    const label = this.phaseLabel;
 
     let text = `${icon} ${label}`;
 
@@ -180,7 +181,7 @@ export class ProgressTracker {
     this.stopInterval();
 
     const elapsed = formatElapsed(Date.now() - this.phaseStartTime);
-    let text = message || (this.currentPhase ? PHASE_LABELS[this.currentPhase] : "Done");
+    let text = message || (this.currentPhase ? this.phaseLabel : "Done");
 
     if (this.currentPhase === "analyze") {
       const toolCount = this.toolCalls.length;

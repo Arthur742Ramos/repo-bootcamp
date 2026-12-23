@@ -789,6 +789,13 @@ export function getKeyFilesForImpact(files: FileInfo[]): string[] {
     /^src\/[^/]+\.(ts|js|mts|cts)$/, // Top-level src files
     /^source\/[^/]+\.(ts|js|mts|cts)$/, // Top-level source files
     /^lib\/[^/]+\.(ts|js|mts|cts)$/, // Top-level lib files
+    // Python: the package itself, then its modules
+    /^(?:src\/)?(?!(?:tests?|docs?|examples?|scripts?)\/)[^/]+\/__init__\.py$/,
+    /^(?:src\/)?(?:__main__|main|app|cli)\.py$/,
+    /^(?:src\/)?(?!(?:tests?|docs?|examples?|scripts?)\/)[^/]+\/(?!test_)[^/]+\.py$/,
+    // Go: commands, then the root package
+    /^(?:cmd\/[^/]+\/)?main\.go$/,
+    /^(?![^/]*_test\.go$)[^/]+\.go$/,
     // Terraform IaC key files (root-level only)
     /^main\.tf$/,
     /^variables\.tf$/,

@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mark a kit as partial, in its documents, its manifest, and on stderr, when the scan hit `--max-files` or could not read part of the repository.
 - Ignore framework and build config files in tests, examples, playgrounds, and templates when detecting a repository's stack.
 - List files in the same order on every filesystem, so a scan that stops at its limit gives the same result for the same commit.
+- Fix offline kits: cite `readme.md` and `README.rst` under their own names, summarize a README without its quote marks, underlines, link brackets or half words, start with installing dependencies, and list source files ahead of `.github/` and images as the files to read first.
+- Find the key files of Python and Go projects in `impact`.
 - Draw component diagrams from the imports found between components, and leave them out when there are none, instead of chaining components in listing order.
 - Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
 

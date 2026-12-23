@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDeterministicRepoFacts } from "../src/deterministic-facts.js";
+import { generateBootcamp, generateOnboarding } from "../src/generator.js";
 import { generateAgentInstructions } from "../src/agent-instructions.js";
 import type { RepoInfo, ScanResult } from "../src/types.js";
 
@@ -93,5 +94,87 @@ describe("buildDeterministicRepoFacts contribution guidance", () => {
       expect(working).toContain("review the files that import it");
       expect(working).not.toMatch(/CODEMAP\.md|IMPACT\.md/);
     }
+  });
+});
+
+describe("buildDeterministicRepoFacts README", () => {
+  const file = (path: string) => ({ path, size: 10, isDirectory: false });
+  const factsFor = (readme: string, files = ["README.md"]) =>
+    buildDeterministicRepoFacts(repoInfo, { ...scanResult, readme, files: files.map(file) });
+
+  it.each(["readme.md", "README.rst", "Readme.txt", "README"])(
+    "cites %s by its own name",
+    (name) => {
+      const facts = factsFor("A fixture that does one thing.", [name, "docs/README.md"]);
+      expect(facts.sources).toContain(name);
+      expect(facts.sources?.filter((source) => /readme/i.test(source))).toEqual([name]);
+    }
+  );
+
+  it("does not quote a summary that the README already quotes", () => {
+    const facts = factsFor("> A tiny client based on Fetch\n\nIt targets browsers and Node.js.");
+    expect(facts.purpose).toBe("A tiny client based on Fetch");
+    expect(facts.description).toBe(
+      "A tiny client based on Fetch. It targets browsers and Node.js."
+    );
+    expect(generateBootcamp(facts, { audience: "backend" } as never)).not.toContain("> >");
+  });
+
+  it.each([
+    "tool (tl)\n---------\nA tool that searches files.",
+    "===========\nTool\n===========\n\nA tool that searches files.",
+  ])("leaves an underlined heading out of the summary", (readme) => {
+    expect(factsFor(readme).purpose).toBe("A tool that searches files.");
+  });
+
+  it("unwraps reference links and keeps other brackets", () => {
+    const facts = factsFor(
+      "A small [WSGI] server with [plugins][p] and [optional] parts.\n\n[WSGI]: https://wsgi.example\n[p]: https://p.example"
+    );
+    expect(facts.description).toBe("A small WSGI server with plugins and [optional] parts.");
+  });
+
+  it("cuts a long description between words", () => {
+    const { description } = factsFor(`${"wonderful ".repeat(80)}end.`);
+    expect(description.length).toBeLessThanOrEqual(421);
+    expect(description).toMatch(/ wonderful…$/);
+  });
+});
+
+describe("offline onboarding", () => {
+  const file = (path: string) => ({ path, size: 10, isDirectory: false });
+
+  it("starts with installing the dependencies of a Node.js project", () => {
+    expect(buildDeterministicRepoFacts(repoInfo, scanResult).quickstart.steps[0]).toBe(
+      "Install dependencies: `npm install`"
+    );
+    const python = buildDeterministicRepoFacts(repoInfo, {
+      ...scanResult,
+      stack: { ...scanResult.stack, languages: ["Python"], packageManager: "uv" },
+    });
+    expect(python.quickstart.steps.join()).not.toContain("Install dependencies");
+  });
+
+  it("lists the README and source ahead of repository settings and images", () => {
+    const facts = buildDeterministicRepoFacts(repoInfo, {
+      ...scanResult,
+      readme: "A fixture that does one thing.",
+      files: [
+        ".github/funding.yml",
+        "media/logo.ai",
+        "readme.md",
+        "source/index.ts",
+        "source/core/client.ts",
+        "test/client.test.ts",
+      ].map(file),
+    });
+    const guide = generateOnboarding(facts, { audience: "backend" });
+    const list = guide.split("**Files to read first**")[1].split("**Suggested")[0];
+    expect(list.match(/`[^`]+`/g)?.slice(0, 4)).toEqual([
+      "`readme.md`",
+      "`source/index.ts`",
+      "`source/core/client.ts`",
+      "`test/client.test.ts`",
+    ]);
   });
 });

@@ -416,7 +416,8 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
   const analysisRepoPath = options.subdir ? resolve(repoPath, options.subdir) : repoPath;
 
   const analysisStart = Date.now();
-  progress.startPhase("analyze");
+  const analyzeLabel = options.noAi ? "Collecting facts without AI" : undefined;
+  progress.startPhase("analyze", undefined, analyzeLabel);
   let facts!: RepoFacts;
   let analysisStats!: AnalysisStats;
 
@@ -669,7 +670,7 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
           noCache: Boolean(options.noCache) || (await isWorkingTreeDirty(repoPath)),
         };
         const watchAnalysisStart = Date.now();
-        wp.startPhase("analyze");
+        wp.startPhase("analyze", undefined, analyzeLabel);
         const analysis = await orchestrateAnalysis({
           repoPath: analysisRepoPath,
           repoInfo,

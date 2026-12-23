@@ -85,6 +85,8 @@ node dist/cli.js https://github.com/sindresorhus/ky
 
 ## Generated Documentation
 
+`RUNBOOK.md`, `DEPENDENCIES.md`, `SECURITY.md`, `RADAR.md`, `IMPACT.md`, `METRICS.md` and `HEALTH.md` depend on the style; `bootcamp styles` shows which ones each style writes. `DIFF.md` and the coding-agent files are written only when you ask for them.
+
 | File                                                                        | Description                                               |
 | --------------------------------------------------------------------------- | --------------------------------------------------------- |
 | `BOOTCAMP.md`                                                               | 1-page overview — start here                              |

@@ -37,6 +37,13 @@ describe("ingest parsers", () => {
     expect(names).not.toContain("PREFIX");
   });
 
+  it("does not take a Makefile for the documentation as the project's build system", async () => {
+    const docsOnly = await repoWith({ "docs/Makefile": "html:\n\tsphinx-build\n", "a.py": "" });
+    expect((await scanRepo(docsOnly, 100)).stack.buildSystem).toBe("");
+    const project = await repoWith({ Makefile: "build:\n\tgo build\n" });
+    expect((await scanRepo(project, 100)).stack.buildSystem).toBe("make");
+  });
+
   it.each([
     ["pnpm@9.12.0", "pnpm"],
     ["yarn@4.5.0", "yarn"],

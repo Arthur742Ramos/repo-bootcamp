@@ -19,6 +19,8 @@ import { commandCoverageNote, findGuidanceCommand } from "./command-guidance.js"
 import type { ComponentLink } from "./component-graph.js";
 import { evidenceUrl, verifyCitation } from "./evidence.js";
 import { describeFactPathCheck } from "./fact-paths.js";
+import { isLanguageFile } from "./ingest.js";
+import { isTestFile } from "./utils.js";
 import {
   isMultilineCode,
   markdownCodeBlock,
@@ -184,6 +186,16 @@ function scorePathForAudience(path: string, audience?: Audience): number {
   return profile.filePatterns.reduce((score, pattern) => score + (pattern.test(target) ? 2 : 0), 0);
 }
 
+/** Reading order when nothing about the audience decides: lower comes first. */
+function readingRank(path: string, facts: RepoFacts): number {
+  if (/^(?:readme|contributing)(?:\.\w+)?$/i.test(path)) return 0;
+  if (facts.structure.entrypoints.some((entrypoint) => entrypoint.path === path)) return 1;
+  if (path.startsWith(".")) return 5;
+  if (path.endsWith("/")) return 4;
+  if (!facts.stack.languages.some((language) => isLanguageFile(path, language))) return 4;
+  return isTestFile(path) ? 3 : 2;
+}
+
 function getAudienceFiles(
   facts: RepoFacts,
   audience?: Audience,
@@ -215,8 +227,12 @@ function getAudienceFiles(
 
   const ranked = [...candidates]
     .filter(Boolean)
-    .map((item) => ({ item, score: scorePathForAudience(item, audience) }))
-    .sort((a, b) => b.score - a.score || a.item.localeCompare(b.item))
+    .map((item) => ({
+      item,
+      score: scorePathForAudience(item, audience),
+      rank: readingRank(item, facts),
+    }))
+    .sort((a, b) => b.score - a.score || a.rank - b.rank || a.item.localeCompare(b.item))
     .map((entry) => entry.item);
 
   return ranked.slice(0, limit);
@@ -422,7 +438,7 @@ ${sourcesSection(facts.sources, "Based on")}
 |---|---|
 | **Languages** | ${facts.stack.languages.join(", ")} |
 | **Frameworks** | ${facts.stack.frameworks.join(", ") || "None"} |
-| **Build System** | ${facts.stack.buildSystem} |
+| **Build System** | ${facts.stack.buildSystem || "Not detected"} |
 | **Package Manager** | ${facts.stack.packageManager || "N/A"} |
 
 ## Prerequisites
