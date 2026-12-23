@@ -10,13 +10,20 @@ Stable releases advance npm's `latest` tag only when newer than its current
 version; older maintenance releases publish under a major-specific tag (for
 example, `release-v2`). The action was not present in `v2.0.0`.
 
-Before publishing, configure npm Trusted Publishing for `repo-bootcamp` at
+The first npm version has to be published by hand, because npm Trusted Publishing
+is set up in the settings of a package that already exists. After the `v2.1.0`
+tag, a maintainer checks out that tag, builds it, and runs `npm login` and
+`npm publish --access public`. The workflow's npm job fails for this one tag. The
+GitHub release and the `v2` alias do not depend on it.
+
+For later releases, configure Trusted Publishing for `repo-bootcamp` at
 [npmjs.com](https://www.npmjs.com/) with repository
-`Arthur742Ramos/repo-bootcamp`, workflow filename `release.yml`, and no
-environment. The release workflow uses npm 11 and GitHub OIDC; it does not need
-an `NPM_TOKEN` secret. The earlier `v2.0.0` publish job used a token and failed
-authentication; its GitHub archive succeeded. Verify both npm publication and
-the GitHub release when publishing `v2.1.0`.
+`Arthur742Ramos/repo-bootcamp`, workflow filename `release.yml`, no environment,
+and `npm publish` allowed. npm drops a new configuration that has not published
+within 2 days, so add it just before the next release. The release workflow uses
+npm 11 and GitHub OIDC; it does not need an `NPM_TOKEN` secret. The earlier
+`v2.0.0` publish job used a token and failed authentication; its GitHub archive
+succeeded.
 
 ## 2.0.0 (historical)
 
