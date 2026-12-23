@@ -34,7 +34,7 @@ const MANAGER_LABEL: Record<string, string> = {
   npm: "npm (package.json)",
   cargo: "Cargo (Cargo.toml)",
   poetry: "Poetry (pyproject.toml)",
-  pip: "pip (requirements.txt)",
+  pip: "pip (pyproject.toml or requirements.txt)",
   go: "Go modules (go.mod)",
   nuget: "NuGet (.csproj / Directory.Packages.props)",
   maven: "Maven (pom.xml)",

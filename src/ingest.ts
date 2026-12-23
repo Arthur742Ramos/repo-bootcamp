@@ -762,10 +762,14 @@ function detectStack(files: FileInfo[]): StackInfo {
   // as that causes false positives. They should be detected via dependency analysis (deps.ts).
   // Only config files that definitively indicate framework usage are listed here.
   const projectNames = new Set(projectPaths.map((p) => basename(p)));
+  // `docs/Makefile` builds the documentation, not the project.
+  const buildNames = new Set(
+    projectPaths.filter((p) => !/(?:^|\/)docs?\//i.test(p)).map((p) => basename(p))
+  );
   for (const [name, { file, type }] of Object.entries(CONFIG_PATTERNS)) {
     const matches =
       typeof file === "string"
-        ? (type === "pm" ? filePathSet : projectNames).has(file)
+        ? (type === "pm" ? filePathSet : type === "build" ? buildNames : projectNames).has(file)
         : projectPaths.some((p) => file.test(p));
 
     if (matches) {

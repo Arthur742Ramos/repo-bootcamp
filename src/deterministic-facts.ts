@@ -10,7 +10,7 @@
 import { computeRepoHealth } from "./health.js";
 import { commandCoverageNote, findGuidanceCommand } from "./command-guidance.js";
 import { isLanguageFile } from "./ingest.js";
-import type { Entrypoint, RepoFacts, RepoInfo, ScanResult } from "./types.js";
+import type { Entrypoint, FileInfo, RepoFacts, RepoInfo, ScanResult } from "./types.js";
 import { isTestFile } from "./utils.js";
 
 const DIR_PURPOSE_HINTS: Record<string, string> = {
@@ -41,8 +41,44 @@ const DIR_PURPOSE_HINTS: Record<string, string> = {
   ".github": "GitHub Actions workflows and repository templates",
 };
 
+/** Cut at the last whole word that fits and show that text was left out. */
+function truncateWords(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  const cut = text.slice(0, limit);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:(]+$/, "")}…`;
+}
+
+/**
+ * The name a root document has in this repository. Repositories also use
+ * `readme.md` or `README.rst`, and a name that is not there reads as a wrong path.
+ */
+function rootDocument(files: FileInfo[], stem: "readme" | "contributing"): string {
+  const extensions = ["", ".md", ".rst", ".txt"];
+  const names = files
+    .filter((file) => !file.isDirectory)
+    .map((file) => file.path)
+    .filter((path) => path.toLowerCase().startsWith(stem));
+  for (const extension of extensions) {
+    const name = names.find((path) => path.toLowerCase() === `${stem}${extension}`);
+    if (name) return name;
+  }
+  return `${stem.toUpperCase()}.md`;
+}
+
 function extractReadmeSummary(readme: string | null): { purpose?: string; description?: string } {
   if (!readme) return {};
+  // `[Name]` is a link only where the README also defines `[Name]: address`.
+  const linkLabels = new Set(
+    [...readme.matchAll(/^\s{0,3}\[([^\]]+)\]:\s/gm)].map((match) => match[1].toLowerCase())
+  );
+  const plainText = (text: string): string =>
+    text
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+      .replace(/\[([^\]]+)\]/g, (whole: string, label: string) =>
+        linkLabels.has(label.toLowerCase()) ? label : whole
+      );
   const lines = readme.split(/\r?\n/);
   const paragraphs: string[] = [];
   let current: string[] = [];
@@ -59,13 +95,24 @@ function extractReadmeSummary(readme: string | null): { purpose?: string; descri
   };
 
   for (const raw of lines) {
-    const line = raw.trim();
+    // The summary is placed in a quote of its own, so drop the README's marker.
+    const line = raw.trim().replace(/^(?:>\s?)+/, "");
     if (/^```|^~~~/.test(line)) {
       inFence = !inFence;
       flush();
       continue;
     }
     if (inFence) continue;
+    // A row of punctuation under a single line makes that line a heading.
+    if (/^([=\-*^"])\1{2,}$/.test(line)) {
+      if (current.length === 1) current = [];
+      flush();
+      continue;
+    }
+    if (/^\[[^\]]+\]:\s/.test(line)) {
+      flush();
+      continue;
+    }
     if (!line || /^#{1,6}\s/.test(line) || /^<div\b|^<\/div>|^<p\b|^<\/p>/.test(line)) {
       flush();
       continue;
@@ -75,14 +122,18 @@ function extractReadmeSummary(readme: string | null): { purpose?: string; descri
   flush();
 
   if (paragraphs.length === 0) return {};
-  const first = paragraphs[0].replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
+  const first = plainText(paragraphs[0]).trim();
   const sentenceMatch = first.match(/^(.+?[.!?])(?:\s|$)/);
-  const purpose = (sentenceMatch ? sentenceMatch[1] : first).slice(0, 160);
-  const description = paragraphs
-    .slice(0, 2)
-    .join(" ")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .slice(0, 420);
+  const purpose = truncateWords(sentenceMatch ? sentenceMatch[1] : first, 160);
+  const description = truncateWords(
+    plainText(
+      paragraphs
+        .slice(0, 2)
+        .map((paragraph) => (/[.!?:;]\W*$/.test(paragraph) ? paragraph : `${paragraph}.`))
+        .join(" ")
+    ),
+    420
+  );
   return { purpose, description };
 }
 
@@ -161,7 +212,7 @@ function inferEntrypoints(scanResult: ScanResult): Entrypoint[] {
       description: "Server entrypoint",
     },
     {
-      pattern: /^(?:src\/)?(?:index|main)\.[cm]?[jt]sx?$/i,
+      pattern: /^(?:src\/|source\/)?(?:index|main)\.[cm]?[jt]sx?$/i,
       type: "main",
       description: "Main module entrypoint",
     },
@@ -242,8 +293,8 @@ function buildDeterministicFirstTasks(
   const failingChecks = health.checks.filter((c) => c.status === "fail" || c.status === "warn");
   for (const check of failingChecks.slice(0, 3)) {
     const related = pickExisting([
-      "README.md",
-      "CONTRIBUTING.md",
+      rootDocument(scanResult.files, "readme"),
+      rootDocument(scanResult.files, "contributing"),
       "package.json",
       "Cargo.toml",
       "pyproject.toml",
@@ -326,7 +377,12 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
   if (scanResult.stack.languages.includes("C#")) prerequisites.push(".NET SDK");
   if (scanResult.stack.hasDocker) prerequisites.push("Docker (optional)");
 
-  const installCmd = scanResult.commands.find((c) => /^(?:install|setup)$/i.test(c.name));
+  const nodeManager = ["npm", "pnpm", "yarn", "bun"].find(
+    (manager) => manager === scanResult.stack.packageManager
+  );
+  const installCommand =
+    scanResult.commands.find((c) => /^(?:install|setup)$/i.test(c.name))?.command ??
+    (nodeManager ? `${nodeManager} install` : undefined);
   const { languages } = scanResult.stack;
   const testCmd = findGuidanceCommand(scanResult.commands, "test", languages);
   const testNote = commandCoverageNote(testCmd, languages);
@@ -335,7 +391,7 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
   const devCmd = findGuidanceCommand(scanResult.commands, "dev");
 
   const steps: string[] = [];
-  if (installCmd) steps.push(`Install dependencies: \`${installCmd.command}\``);
+  if (installCommand) steps.push(`Install dependencies: \`${installCommand}\``);
   if (buildCmd)
     steps.push(`Build the project: \`${buildCmd.command}\`${buildNote && `.${buildNote}`}`);
   if (testCmd)
@@ -345,9 +401,10 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
     steps.push("Inspect the repository README and manifest files for setup instructions.");
   }
 
+  const contributingFile = rootDocument(scanResult.files, "contributing");
   const sources = [
-    ...(scanResult.readme ? ["README.md"] : []),
-    ...(scanResult.contributing ? ["CONTRIBUTING.md"] : []),
+    ...(scanResult.readme ? [rootDocument(scanResult.files, "readme")] : []),
+    ...(scanResult.contributing ? [contributingFile] : []),
     ...new Set(scanResult.commands.map((c) => c.source).filter(Boolean)),
   ].slice(0, 12);
 
@@ -394,7 +451,7 @@ export function buildDeterministicRepoFacts(repoInfo: RepoInfo, scanResult: Scan
           : ["Add tests alongside the modified module."]),
         ...(testCmd ? [`Run \`${testCmd.command}\` to confirm tests pass.${testNote}`] : []),
       ],
-      sources: scanResult.contributing ? ["CONTRIBUTING.md"] : sources,
+      sources: scanResult.contributing ? [contributingFile] : sources,
     },
     architecture: {
       overview: `Deterministic structural summary of ${repoInfo.fullName} (${stackLanguages}${frameworkSuffix}). Run without --no-ai for narrative LLM synthesis.`,

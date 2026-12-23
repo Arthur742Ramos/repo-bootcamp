@@ -23,6 +23,24 @@ describe("Change Impact Map", () => {
       files.push({ path: "src/dir.cts", size: 0, isDirectory: true });
       expect(getKeyFilesForImpact(files).sort()).toEqual(paths.sort());
     });
+    it("finds the package files of Python and Go projects", () => {
+      const files = [
+        "auth.go",
+        "auth_test.go",
+        "cmd/tool/main.go",
+        "docs/conf.py",
+        "src/pkg/__init__.py",
+        "src/pkg/app.py",
+        "src/pkg/test_app.py",
+        "tests/__init__.py",
+      ].map((path) => ({ path, size: 10, isDirectory: false }));
+      expect(getKeyFilesForImpact(files)).toEqual([
+        "src/pkg/__init__.py",
+        "src/pkg/app.py",
+        "cmd/tool/main.go",
+        "auth.go",
+      ]);
+    });
     it("should identify key entry points", () => {
       const keyFiles = getKeyFilesForImpact(mockFiles);
 

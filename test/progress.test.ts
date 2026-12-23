@@ -29,6 +29,15 @@ describe("ProgressTracker", () => {
     expect(tracker.getToolCallCount()).toBe(3);
   });
 
+  it("uses a phase name given for this run", () => {
+    const { spinner } = tracker as unknown as { spinner: { text: string } };
+    tracker.startPhase("analyze", undefined, "Collecting facts without AI");
+    expect(spinner.text).toContain("Collecting facts without AI");
+    tracker.recordToolCall("read_file");
+    expect(spinner.text).toContain("Collecting facts without AI");
+    expect(spinner.text).not.toContain("Analyzing with AI");
+  });
+
   it("should track elapsed time", async () => {
     const before = tracker.getElapsedTime();
     await new Promise((r) => setTimeout(r, 60));
