@@ -7,14 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-22
+
+### Security
+
+- **Update from 2.0.0 or earlier.** Those versions can run code from a project they analyze. `docs` started the project's own CLI, also for a repository given by URL, `preflight` ran the program that a project named as its package manager, and on Windows a program such as `git` could be taken from the project's folder. Analyzing a repository by URL now runs none of its code. `docs` with a local path still starts that project's CLI, so use it only on code you trust.
+
+### Added
+
+- Add offline onboarding kits (`--no-ai`), coding-agent instruction generation, and a local stdio MCP server for deterministic repository tools.
+- Add SARIF 2.1.0 security output and a composite GitHub Action for onboarding gates, security reports, and pull-request impact summaries.
+- Support opt-in Git authentication and self-hosted GitHub, GitLab, Bitbucket, and Azure DevOps repositories.
+- Extend dependency extraction to .NET/NuGet, Maven, and Gradle, and expose the typed web client.
+- Add a security reporting policy, code of conduct, and default code ownership.
+
 ### Changed
 
+- Migrate to `@microsoft/copilot-sdk` 2.x; keep a separate runtime process and expose only the bounded repository tools to the model.
+- Move the major GitHub Action tag automatically after stable GitHub releases; use npm Trusted Publishing for package releases.
 - Scan up to 50,000 files and directories by default everywhere: kits (previously 200), reports, MCP tools and the GitHub Action (500), `ask` (200), and the web demo (200, at most 1,000). Baselines saved with the old default must be regenerated.
 - List a repository's main language first, and say when a suggested command comes from another ecosystem's manifest and so may not cover it.
 - Replace the "CI/CD Pipeline" diagram in `diagrams.mmd` with "CI Workflows", which shows the repository's own workflows and what triggers them.
 
 ### Fixed
 
+- Reject explicitly empty impact targets and keep unverified model-supplied paths out of generated facts.
+- Fit security and onboarding health guidance to the repository type and select available Claude models from the account.
+- Make Git, filesystem, and Zsh completion tests portable and add macOS unit CI.
 - Mark a kit as partial, in its documents, its manifest, and on stderr, when the scan hit `--max-files` or could not read part of the repository.
 - Apply `tasks -c` and `ask -q`, which the main command's own `-c` and `-q` silently took over.
 - Stop `bootcamp web` from announcing a running server when its port is taken, and reject invalid ports.
@@ -29,31 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Make `--compare` work on repository URLs, name a ref that does not exist, and exit with an error when `DIFF.md` could not be written; stop comparisons from calling an export removed when only its signature changed.
 - Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
 - Stop the config from `bootcamp init` replacing the built-in AI instructions and overriding the emoji and starter-task settings of the chosen style.
-
-### Security
-
-- Run no code from the projects being analyzed. `docs` starts a project's own CLI only for a local path, `preflight` probes only known package managers, and on Windows programs such as `git` are never taken from the project's folder.
-
-## [2.1.0] - 2026-12-16
-
-### Added
-
-- Add offline onboarding kits (`--no-ai`), coding-agent instruction generation, and a local stdio MCP server for deterministic repository tools.
-- Add SARIF 2.1.0 security output and a composite GitHub Action for onboarding gates, security reports, and pull-request impact summaries.
-- Support opt-in Git authentication and self-hosted GitHub, GitLab, Bitbucket, and Azure DevOps repositories.
-- Extend dependency extraction to .NET/NuGet, Maven, and Gradle, and expose the typed web client.
-- Add a security reporting policy, code of conduct, and default code ownership.
-
-### Changed
-
-- Migrate to `@microsoft/copilot-sdk` 2.x; keep a separate runtime process and expose only the bounded repository tools to the model.
-- Move the major GitHub Action tag automatically after stable GitHub releases; use npm Trusted Publishing for package releases.
-
-### Fixed
-
-- Reject explicitly empty impact targets and keep unverified model-supplied paths out of generated facts.
-- Fit security and onboarding health guidance to the repository type and select available Claude models from the account.
-- Make Git, filesystem, and Zsh completion tests portable and add macOS unit CI.
 
 ## [2.0.0] - 2026-11-10
 
