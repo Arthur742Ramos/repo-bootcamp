@@ -1,14 +1,17 @@
-import { mkdtemp, rm, writeFile } from "fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  analyzeBadges,
   analyzeCLIDrift,
+  analyzeDocumentation,
   analyzeFrameworkDocs,
   analyzeVersionMismatches,
 } from "../src/docs-analyzer.js";
+import { fixDocumentation } from "../src/docs-fixer.js";
 
 const dirs: string[] = [];
 
@@ -56,4 +59,88 @@ describe("docs-analyzer correctness", () => {
     expect(drift.every((d) => d.command === "mytool")).toBe(true);
     expect(drift.some((d) => d.command === "0")).toBe(false);
   }, 30_000);
+
+  describe("version statements that are not requirements", () => {
+    const engines = { engines: { node: ">=22" } };
+
+    it.each([
+      "Node.js 24.5+ supports automatic proxy configuration via environment variables.",
+      "## Installation\n\nNode.js 24.5+ supports automatic proxy configuration.",
+      "Since Node 18, `fetch` is global.",
+    ])("neither flags nor rewrites %j", async (sentence) => {
+      const readme = `# X\n\n${sentence}\n`;
+      const dir = await repoWith({
+        "package.json": JSON.stringify({ name: "x", ...engines }),
+        "readme.md": readme,
+      });
+      const analysis = await analyzeDocumentation(dir);
+      expect(analysis.versionMismatches).toEqual([]);
+      await fixDocumentation(dir, analysis);
+      expect(await readFile(join(dir, "readme.md"), "utf8")).toBe(readme);
+    });
+
+    it("repairs the requirement and leaves a fact about the same version alone", async () => {
+      const dir = await repoWith({
+        "package.json": JSON.stringify({ name: "x", ...engines }),
+        "readme.md":
+          "# X\n\n## Prerequisites\n\n- Node.js 18 or higher\n\n## Notes\n\nNode.js 18 added `fetch`.\n",
+      });
+      const analysis = await analyzeDocumentation(dir);
+      expect(analysis.versionMismatches).toMatchObject([
+        { type: "node", documented: "18", location: "readme.md" },
+      ]);
+      const summary = await fixDocumentation(dir, analysis);
+      expect(summary).toMatchObject({ filesModified: 1, changesApplied: 1 });
+      expect(summary.results[0].file).toBe("readme.md");
+      const fixed = await readFile(join(dir, "readme.md"), "utf8");
+      expect(fixed).toContain("- Node.js 22 or higher");
+      expect(fixed).toContain("Node.js 18 added `fetch`.");
+    });
+
+    it("accepts every major in an engine range and writes one version, not the range", async () => {
+      const pkg = JSON.stringify({ name: "x", engines: { node: "^22.18.0 || >=24.0.0" } });
+      const both = await repoWith({
+        "package.json": pkg,
+        "README.md": "# X\n\nRequires Node.js 22.18+ or Node.js 24.\n",
+      });
+      expect(await analyzeVersionMismatches(both)).toEqual([]);
+
+      const old = await repoWith({
+        "package.json": pkg,
+        "README.md": "# X\n\nRequires Node.js 16.\n",
+      });
+      await fixDocumentation(old, await analyzeDocumentation(old));
+      expect(await readFile(join(old, "README.md"), "utf8")).toBe(
+        "# X\n\nRequires Node.js 22.18.0.\n"
+      );
+    });
+  });
+
+  it("does not add a test helper or a similarly named package to the stack", async () => {
+    const dir = await repoWith({
+      "package.json": JSON.stringify({
+        name: "x",
+        devDependencies: { express: "^5.0.0", "jest-leak-detector": "^30.0.0" },
+      }),
+      "README.md": "# X\n\nAn HTTP client.\n",
+    });
+    expect(await analyzeFrameworkDocs(dir)).toEqual([]);
+  });
+
+  it("does not call subcommand options missing from the top-level help nonexistent", async () => {
+    const dir = await repoWith({
+      "package.json": JSON.stringify({ name: "mytool", bin: "cli.js" }),
+      "cli.js":
+        "console.log('Usage: mytool [command]\\n\\nOptions:\\n  --verbose\\n\\nCommands:\\n  scan');\n",
+      "README.md": "# mytool\n\n```\nmytool --verbose scan --check\n```\n",
+    });
+    expect(await analyzeCLIDrift(dir)).toEqual([]);
+  }, 30_000);
+
+  it("accepts a badge address in angle brackets", async () => {
+    const dir = await repoWith({
+      "README.md": "[![Node](<https://img.shields.io/badge/node-22.x%20(LTS)-green>)](x)\n",
+    });
+    expect(await analyzeBadges(dir)).toEqual([]);
+  });
 });

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report git's reason when a clone fails, and print failures such as `publish` errors as one line instead of a stack trace.
 - Answer `bootcamp help`, suggest `--no-clone` for local paths, and stop `cycles` from reporting a clean result when it could read no imports.
 - Ignore framework and build config files in tests, examples, playgrounds, and templates when detecting a repository's stack.
+- Keep `docs --fix` to stated requirements: it no longer rewrites other sentences that mention a version, or lists test helpers and similarly named packages as the stack.
 - List files in the same order on every filesystem, so a scan that stops at its limit gives the same result for the same commit.
 - Draw component diagrams from the imports found between components, and leave them out when there are none, instead of chaining components in listing order.
 - Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
