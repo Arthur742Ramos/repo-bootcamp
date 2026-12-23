@@ -32,12 +32,12 @@ async function fileExists(filePath: string): Promise<boolean> {
  * Build the config file contents, optionally presetting a style pack.
  */
 export function buildInitConfig(style?: string): string {
-  const base = generateExampleConfig();
-  if (!style) {
-    return base;
-  }
-  const parsed = JSON.parse(base) as Record<string, unknown>;
-  parsed.style = style;
+  const parsed = JSON.parse(generateExampleConfig()) as Record<string, unknown>;
+  if (style) parsed.style = style;
+  // The example's values are real overrides: they would replace the built-in
+  // instructions for the AI and part of the chosen style. Leave them to fill in.
+  parsed.customStyle = {};
+  parsed.prompts = {};
   return JSON.stringify(parsed, null, 2);
 }
 

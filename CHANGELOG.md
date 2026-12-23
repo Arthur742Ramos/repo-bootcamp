@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - List files in the same order on every filesystem, so a scan that stops at its limit gives the same result for the same commit.
 - Draw component diagrams from the imports found between components, and leave them out when there are none, instead of chaining components in listing order.
 - Stop kits naming paths, entry points, hot reload, and tooling that the repository does not have.
+- Stop the config from `bootcamp init` replacing the built-in AI instructions and overriding the emoji and starter-task settings of the chosen style.
 
 ## [2.1.0] - 2026-12-16
 
