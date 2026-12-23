@@ -42,6 +42,17 @@ function printReport(
   console.log(chalk.bold("\n🔄  Circular Dependencies"));
   console.log(chalk.dim(`Repository: ${repoName}`));
 
+  if (moduleCount === 0) {
+    // A clean result would claim more than was checked, for example on a Rust repository.
+    console.log(
+      chalk.yellow(
+        "No source files with imports that can be read were found, so none were checked."
+      )
+    );
+    console.log();
+    return;
+  }
+
   if (cycles.length === 0) {
     console.log(
       chalk.green(

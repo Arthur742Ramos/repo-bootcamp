@@ -72,6 +72,69 @@ export function getFlagValue(args: string[], flags: string[]): string | undefine
   return undefined;
 }
 
+/** The parts of a commander option that short-option expansion reads. */
+interface OptionLike {
+  short?: string;
+  long?: string;
+  required: boolean;
+  attributeName(): string;
+}
+
+interface CommandLike {
+  name(): string;
+  aliases(): readonly string[];
+  readonly options: readonly OptionLike[];
+}
+
+/**
+ * Rewrite a subcommand's short options to their long form when the root
+ * command uses the same letter for something else.
+ *
+ * Commander reads root options anywhere on the line, so `tasks <repo> -c test`
+ * set the root's `--compare` and dropped the category without a word. Only
+ * colliding letters after the subcommand name are touched.
+ */
+export function expandCollidingShortOptions(
+  args: string[],
+  root: { readonly options: readonly OptionLike[]; readonly commands: readonly CommandLike[] }
+): string[] {
+  // The first operand names the subcommand; step over values of root options.
+  let index = 0;
+  while (index < args.length && args[index].startsWith("-")) {
+    if (args[index] === "--") return args;
+    const option = root.options.find((o) => o.short === args[index] || o.long === args[index]);
+    index += option?.required ? 2 : 1;
+  }
+  const command = root.commands.find(
+    (c) => c.name() === args[index] || c.aliases().includes(args[index])
+  );
+  if (!command) return args;
+
+  const collisions = command.options.filter(
+    (option) =>
+      option.short &&
+      option.long &&
+      root.options.some(
+        (o) => o.short === option.short && o.attributeName() !== option.attributeName()
+      )
+  );
+  if (collisions.length === 0) return args;
+
+  const expanded = args.slice(0, index + 1);
+  const rest = args.slice(index + 1);
+  const end = rest.indexOf("--") === -1 ? rest.length : rest.indexOf("--");
+  for (const [position, arg] of rest.entries()) {
+    const option =
+      position < end && !arg.startsWith("--")
+        ? collisions.find((o) => arg.startsWith(o.short!))
+        : undefined;
+    if (!option) expanded.push(arg);
+    else if (arg === option.short) expanded.push(option.long!);
+    else expanded.push(`${option.long}=${arg.slice(option.short!.length).replace(/^=/, "")}`);
+  }
+  return expanded;
+}
+
 /**
  * Whether any of the given boolean flags is present in a raw argument list.
  *

@@ -147,10 +147,28 @@ export function startServer(
   const timeoutMs = shutdownOptions.timeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
   const app = createApp(options);
 
-  const server = app.listen(port, host, () => {
+  const server = app.listen(port, host, (error?: Error) => {
+    // Express reports a failed bind through this same callback.
+    if (error) {
+      const inUse = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      console.error(
+        chalk.red(
+          inUse
+            ? `Port ${port} is already in use. Stop the other program or pick another port with --port.`
+            : `Could not start the web server: ${error.message}`
+        )
+      );
+      process.exit(1);
+      return;
+    }
+    // Port 0 asks the system for a free port, so report the one it gave.
+    const address = server.address();
+    const boundPort = typeof address === "object" && address ? address.port : port;
     startJobPruner();
     console.log(chalk.bold.cyan("\n=== Repo Bootcamp Web Demo ===\n"));
-    console.log(chalk.white(`Server running at: ${chalk.underline(`http://localhost:${port}`)}`));
+    console.log(
+      chalk.white(`Server running at: ${chalk.underline(`http://localhost:${boundPort}`)}`)
+    );
     console.log(chalk.gray("\nOpen your browser to analyze a repository.\n"));
     console.log(chalk.gray("Press Ctrl+C to stop the server.\n"));
   });

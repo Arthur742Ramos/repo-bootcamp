@@ -320,6 +320,9 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
       repoSource = await resolveRepo(repoUrl, process.cwd(), options.branch || undefined);
       repoInfo = repoSource.repoInfo;
     } else {
+      if (isLocalPath(repoUrl)) {
+        throw new Error(`${repoUrl} is a local path. Add --no-clone to analyze it in place`);
+      }
       repoInfo = options.customHosts
         ? parseGitHubUrl(repoUrl, { customHosts: options.customHosts })
         : parseGitHubUrl(repoUrl);
