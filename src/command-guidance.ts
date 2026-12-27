@@ -20,12 +20,42 @@ const SETUP_TOKENS = new Set([
 ]);
 const DOTTED_TASK_TOKENS = new Set([...Object.values(ROLE_TOKENS).flat(), ...SETUP_TOKENS, "prod"]);
 
+// A name that leads with a static check says what the script does; what follows
+// is only what it checks: `typecheck:tests` type-checks the tests, running none.
+const STATIC_CHECK_TOKENS = new Set([
+  "typecheck",
+  "tsc",
+  "lint",
+  "eslint",
+  "format",
+  "fmt",
+  "prettier",
+]);
+
+function isStaticCheckName(name: string): boolean {
+  const tokens = name
+    .toLowerCase()
+    .replace(/type[\s:_-]check|check[\s:_-]types?/g, "typecheck")
+    .split(/[\s:_-]+/);
+  const first = tokens.find(
+    (token) => STATIC_CHECK_TOKENS.has(token) || ROLE_TOKENS.test.includes(token)
+  );
+  return first !== undefined && STATIC_CHECK_TOKENS.has(first);
+}
+
+/** `npm init` writes a `test` script that only prints this and fails. */
+function isPlaceholderTest(command: Command): boolean {
+  return /^echo\b.*\bno test specified\b.*\bexit 1$/i.test(command.description?.trim() ?? "");
+}
+
 function roleFromName(name: string): CommandRole | null {
   const tokens = name
     .toLowerCase()
     .trim()
     .split(/[\s:_-]+/);
   if (tokens.some((token) => SETUP_TOKENS.has(token))) return null;
+  if (isStaticCheckName(name) && tokens.some((token) => ROLE_TOKENS.test.includes(token)))
+    return null;
   // Preserve a leading build action when its output is test fixtures.
   if (tokens.some((token) => ROLE_TOKENS.build.includes(token))) {
     for (const token of tokens) {
@@ -190,15 +220,17 @@ export function commandCoverageNote(
 /**
  * Select a command using semantic labels or a bounded known invocation grammar.
  * Given the repository's languages, main one first, a command that covers the
- * main language wins over an earlier one that does not.
+ * main language wins over an earlier one that does not. For tests, a command
+ * named `test` then wins over an earlier variant such as `test:watch`.
  */
-export function findGuidanceCommand(
-  commands: Command[],
+export function findGuidanceCommand<T extends Command>(
+  commands: T[],
   role: CommandRole,
   languages: readonly string[] = []
-): Command | undefined {
+): T | undefined {
   const candidates = commands.filter((command) => {
     if (isSetupName(command.name)) return false;
+    if (role === "test" && isPlaceholderTest(command)) return false;
     const tokens = invocation(command.command);
     if (tokens?.some((token) => ["--help", "--version", "-h"].includes(token))) return false;
     // Known setup operations remain setup even when their arguments mention dev/test.
@@ -211,6 +243,9 @@ export function findGuidanceCommand(
       return false;
     if (tokens && ["run", "run-script"].includes(tokens[1]) && isSetupName(tokens[2] ?? ""))
       return false;
+    // Nor can a label promote a run target that is only a static check.
+    if (role === "test" && tokens?.[1] === "run" && isStaticCheckName(tokens[2] ?? ""))
+      return false;
     const dotted = tokens ? declaredDottedTarget(command, tokens) : null;
     // A supplied dev/test label cannot promote a declared dotted setup target.
     if (dotted?.segments.some((segment) => SETUP_TOKENS.has(segment))) return false;
@@ -219,5 +254,7 @@ export function findGuidanceCommand(
     const namedRole = roleFromName(command.name);
     return ((tokens ? roleFromInvocation(tokens) : null) ?? dottedRole ?? namedRole) === role;
   });
-  return candidates.find((command) => coversLanguage(command, languages[0])) ?? candidates[0];
+  const covering = candidates.filter((command) => coversLanguage(command, languages[0]));
+  const pool = covering.length ? covering : candidates;
+  return (role === "test" ? pool.find((command) => command.name === "test") : undefined) ?? pool[0];
 }

@@ -40,6 +40,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { isPathInsideDir } from "./utils.js";
 import { pythonScriptDeclarations } from "./python-script-declarations.js";
 import { hasCargoTasks } from "./cargo-tasks.js";
+import { findGuidanceCommand } from "./command-guidance.js";
 import { packageScriptCommand } from "./package-script-command.js";
 import { walkRepositoryFiles } from "./scan-walk.js";
 import { composeSetTag } from "./yaml-schemas.js";
@@ -1053,8 +1054,9 @@ export function toCommands(tasks: DiscoveredTask[]): Command[] {
 
 /**
  * Suggest a first-session command sequence: install, then build, then test, then
- * a dev or run loop — using the first discovered task in each category. Returns
- * only the steps that actually exist for the repo.
+ * a dev or run loop — using the first discovered task in each category, except
+ * that a script named `test` is preferred for the test step. Returns only the
+ * steps that actually exist for the repo.
  */
 export function suggestGettingStarted(tasks: DiscoveredTask[]): DiscoveredTask[] {
   const pick = (category: TaskCategory): DiscoveredTask | undefined =>
@@ -1064,7 +1066,9 @@ export function suggestGettingStarted(tasks: DiscoveredTask[]): DiscoveredTask[]
   if (install) sequence.push(install);
   const build = pick("build");
   if (build) sequence.push(build);
-  const test = pick("test");
+  // The category also holds `verify:*` and `check` scripts, which may come first.
+  const named = tasks.filter((t) => t.name === "test");
+  const test = findGuidanceCommand(named, "test") ?? pick("test");
   if (test) sequence.push(test);
   const devOrRun = pick("dev") ?? pick("run");
   if (devOrRun) sequence.push(devOrRun);
