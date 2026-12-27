@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Stop telling newcomers to run a type-check or lint script, such as `typecheck:tests`, as the test suite. A script named `test` now wins over variants declared before it, such as `test:watch`, and npm's "no test specified" placeholder is never suggested.
+
 ## [2.1.0] - 2026-12-22
 
 ### Security
