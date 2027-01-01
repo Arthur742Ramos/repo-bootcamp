@@ -74,6 +74,7 @@ import {
   formatCustomPromptSection,
   PREFERRED_MODELS,
   rankAvailableClaudeModels,
+  rankAvailableGeneralModels,
   resolvePreferredModels,
   createSessionWithFallback,
   type AnalysisStats,
@@ -310,7 +311,7 @@ describe("model discovery", () => {
   it("uses Copilot's dotted model identifiers for the static fallback", () => {
     expect(PREFERRED_MODELS.length).toBeGreaterThan(0);
     for (const model of PREFERRED_MODELS) {
-      expect(model).toMatch(/^claude-(opus|sonnet|haiku)-\d+(\.\d+)*$/);
+      expect(model).toMatch(/^(gpt-6(?:\.\d+)*-sol|claude-(sonnet|haiku)-5(?:\.\d+)*)$/);
     }
   });
 
@@ -335,16 +336,43 @@ describe("model discovery", () => {
     ]);
   });
 
-  it("puts the account's models ahead of the static fallback", async () => {
+  it("prefers current general-purpose models from the actual catalog without expensive or retired defaults", async () => {
     const start = vi.fn().mockResolvedValue(undefined);
-    const listModels = vi
-      .fn()
-      .mockResolvedValue([{ id: "claude-sonnet-4.6" }, { id: "claude-opus-4.7" }]);
-    const models = await resolvePreferredModels({ start, listModels });
+    const catalog = [
+      { id: "claude-sonnet-4.6" },
+      { id: "claude-opus-5.6" },
+      { id: "gpt-6.1-sol" },
+      { id: "gpt-6.2-sol" },
+      { id: "gpt-6.3-astra" },
+      { id: "claude-sonnet-5.5" },
+      { id: "claude-sonnet-5.6", policy: { state: "disabled" } },
+      { id: "claude-haiku-5.5" },
+      { id: "gpt-6-luna" },
+      { id: "gpt-6.9-sol", modelPickerPriceCategory: "very_high" },
+      { id: "gpt-6.8-sol", capabilities: { supports: { toolCalls: false } } },
+      {
+        id: "future-general",
+        modelPickerCategory: "versatile",
+        modelPickerPriceCategory: "medium",
+      },
+    ];
+    expect(rankAvailableGeneralModels(catalog)).toEqual([
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+      "claude-sonnet-5.5",
+      "claude-haiku-5.5",
+      "gpt-6-luna",
+      "future-general",
+    ]);
+    const models = await resolvePreferredModels({
+      start,
+      listModels: vi.fn().mockResolvedValue(catalog),
+    });
     expect(start).toHaveBeenCalledTimes(1);
-    expect(models.slice(0, 2)).toEqual(["claude-opus-4.7", "claude-sonnet-4.6"]);
-    expect(new Set(models).size).toBe(models.length);
-    for (const model of PREFERRED_MODELS) expect(models).toContain(model);
+    expect(models).toEqual(rankAvailableGeneralModels(catalog));
+    expect(
+      await resolvePreferredModels({ listModels: async () => [{ id: "claude-opus-5.6" }] })
+    ).toEqual([]);
   });
 
   it("falls back to the static list when models cannot be listed", async () => {

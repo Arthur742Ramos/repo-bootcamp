@@ -17,6 +17,7 @@
  */
 
 import { Command, InvalidArgumentError } from "commander";
+import { parseAgentProvider, validateAgentSelection } from "./agent-provider.js";
 import chalk from "chalk";
 import { realpathSync } from "fs";
 import { resolve } from "path";
@@ -80,6 +81,10 @@ interface MainActionOptions {
   verbose?: boolean;
   quiet?: boolean;
   model?: string;
+  agent?: BootcampOptions["agent"];
+  agentCommand?: string;
+  agentExecutable?: string;
+  agentArg?: string[];
   keepTemp?: boolean;
   jsonOnly?: boolean;
   stats?: boolean;
@@ -114,6 +119,10 @@ interface AskActionOptions {
   auth?: boolean;
   hostProvider?: string[];
   model?: string;
+  agent?: BootcampOptions["agent"];
+  agentCommand?: string;
+  agentExecutable?: string;
+  agentArg?: string[];
   verbose?: boolean;
   question?: string;
 }
@@ -252,9 +261,13 @@ interface TasksActionOptions {
 
 interface WebActionOptions {
   [key: string]: unknown;
+  agentExecutable?: string;
+  agentCommand?: string;
+  agentArg?: string[];
   port?: number;
   host?: string;
   reuseCheckout?: boolean;
+  agent?: BootcampOptions["agent"];
 }
 
 interface DocsActionOptions {
@@ -553,7 +566,7 @@ function registerScanCommand(config: {
 program
   .name("bootcamp")
   .description(
-    "Turn any public GitHub/GitLab/Bitbucket repository into a Day 1 onboarding kit using Microsoft Copilot SDK"
+    "Turn any public GitHub/GitLab/Bitbucket repository into a Day 1 onboarding kit using your choice of AI agent"
   )
   .version(VERSION)
   // Commander drops its own help command once the root takes an argument.
@@ -572,7 +585,23 @@ program
     parsePositiveCount,
     DEFAULT_MAX_FILES
   )
-  .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
+  .option("--model <model>", "Override the selected agent's model")
+  .option(
+    "--agent <provider>",
+    "Agent: copilot (default), codex, claude-code, command",
+    parseAgentProvider
+  )
+  .option(
+    "--agent-executable <path>",
+    "Absolute native launcher for Codex or Claude Code (no shell shims)"
+  )
+  .option("--agent-command <executable>", "Trusted local executable for --agent command")
+  .option(
+    "--agent-arg <arg>",
+    "Argument for --agent command (repeatable; use = for flags)",
+    accumulateHostProvider,
+    []
+  )
   .option("--no-clone", "Use a local directory path instead of cloning")
   .option("--keep-temp", "Keep temporary clone directory")
   .option("--json-only", "Only generate repo_facts.json, skip markdown docs")
@@ -597,7 +626,7 @@ program
   .option("--no-ai", "Offline deterministic mode: build the onboarding kit without calling an LLM")
   .option(
     "--agent-instructions [target]",
-    "Also emit coding-agent context docs: agents (AGENTS.md), copilot (copilot-instructions.md), or both"
+    "Emit coding-agent context: agents (AGENTS.md), copilot, claude (CLAUDE.md), both, or all"
   )
   .option(
     "--repo-prompts <path>",
@@ -648,6 +677,10 @@ program
       verbose: opts.verbose || false,
       quiet: opts.quiet || false,
       model: opts.model,
+      ...(opts.agent ? { agent: opts.agent } : {}),
+      ...(opts.agentCommand !== undefined ? { agentCommand: opts.agentCommand } : {}),
+      ...(opts.agentExecutable !== undefined ? { agentExecutable: opts.agentExecutable } : {}),
+      ...(opts.agentArg?.length ? { agentArgs: opts.agentArg } : {}),
       keepTemp: opts.keepTemp || false,
       jsonOnly: opts.jsonOnly || false,
       stats: opts.stats || false,
@@ -710,6 +743,7 @@ program
     }
 
     try {
+      validateAgentSelection(options);
       options.format = resolveOutputFormat(options.format);
       if (getOptionSource(command, "agentInstructions") === "cli") {
         options.agentInstructions = parseAgentInstructionsTarget(opts.agentInstructions);
@@ -736,7 +770,23 @@ program
     accumulateHostProvider,
     []
   )
-  .option("--model <model>", "Override model selection (e.g., claude-sonnet-4.6)")
+  .option("--model <model>", "Override the selected agent's model")
+  .option(
+    "--agent <provider>",
+    "Agent: copilot (default), codex, claude-code, command",
+    parseAgentProvider
+  )
+  .option(
+    "--agent-executable <path>",
+    "Absolute native launcher for Codex or Claude Code (no shell shims)"
+  )
+  .option("--agent-command <executable>", "Trusted local executable for --agent command")
+  .option(
+    "--agent-arg <arg>",
+    "Argument for --agent command (repeatable; use = for flags)",
+    accumulateHostProvider,
+    []
+  )
   .option(
     "-q, --question <text>",
     "Ask a single question non-interactively and print the answer to stdout"
@@ -745,9 +795,19 @@ program
   .action(async (repoUrl: string, question: string | undefined, _rawOpts, command: Command) => {
     const opts = command.optsWithGlobals() as AskActionOptions;
     const customHosts = getReportCustomHosts(opts);
+    validateAgentSelection({
+      agent: opts.agent,
+      agentCommand: opts.agentCommand,
+      agentExecutable: opts.agentExecutable,
+      agentArgs: opts.agentArg,
+    });
     await runAskCommand(repoUrl, {
       branch: opts.branch,
       model: opts.model,
+      ...(opts.agent ? { agent: opts.agent } : {}),
+      ...(opts.agentCommand !== undefined ? { agentCommand: opts.agentCommand } : {}),
+      ...(opts.agentExecutable !== undefined ? { agentExecutable: opts.agentExecutable } : {}),
+      ...(opts.agentArg?.length ? { agentArgs: opts.agentArg } : {}),
       noClone: isNegativeOptionEnabled(opts, "noClone", "clone"),
       ...(opts.auth ? { auth: true } : {}),
       ...(customHosts ? { customHosts } : {}),
@@ -808,6 +868,11 @@ program
   .command("web")
   .alias("serve")
   .description("Start local web demo server")
+  .option(
+    "--agent <provider>",
+    "Server-selected agent: copilot, codex, claude-code",
+    parseAgentProvider
+  )
   .option("-p, --port <port>", "Port to listen on", parsePort, 3000)
   .option(
     "--host <addr>",
@@ -817,11 +882,24 @@ program
     "--reuse-checkout",
     "Reuse one temporary checkout across follow-up questions per job instead of re-cloning on each question"
   )
-  .action((rawOpts) => {
-    const opts = getActionOptions<WebActionOptions>(rawOpts as Command | WebActionOptions);
+  .action((_rawOpts, command: Command) => {
+    const opts = command.optsWithGlobals() as WebActionOptions;
     const port = opts.port ?? 3000;
-    if (opts.reuseCheckout) {
-      startServer(port, opts.host, { reuseAskCheckout: true });
+    if (
+      opts.agent === "command" ||
+      opts.agentCommand !== undefined ||
+      opts.agentArg?.length ||
+      opts.agentExecutable !== undefined
+    ) {
+      throw new Error(
+        "The web server accepts only built-in agents on PATH, not custom executables or arguments"
+      );
+    }
+    if (opts.reuseCheckout || opts.agent) {
+      startServer(port, opts.host, {
+        ...(opts.reuseCheckout ? { reuseAskCheckout: true } : {}),
+        ...(opts.agent ? { agent: opts.agent } : {}),
+      });
     } else {
       startServer(port, opts.host);
     }

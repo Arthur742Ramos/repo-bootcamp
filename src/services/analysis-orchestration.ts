@@ -199,7 +199,11 @@ export async function orchestrateAnalysis({
     styleConfig,
     resolvedInputs
   );
-  const cacheEligible = !options.noCache && Boolean(repoInfo.commitSha);
+  const cacheEligible =
+    !options.noCache &&
+    options.agent !== "command" &&
+    options.agentExecutable === undefined &&
+    Boolean(repoInfo.commitSha);
 
   if (cacheEligible) {
     const cachedFacts = await readCache(repoInfo.fullName, repoInfo.commitSha!, generationOptions);
@@ -450,7 +454,11 @@ export async function prepareOutputDocuments({
     });
   }
 
-  if (options.agentInstructions === "agents" || options.agentInstructions === "both") {
+  if (
+    options.agentInstructions === "agents" ||
+    options.agentInstructions === "both" ||
+    options.agentInstructions === "all"
+  ) {
     documents.push({
       name: "AGENTS.md",
       content: generateAgentInstructions(
@@ -462,12 +470,29 @@ export async function prepareOutputDocuments({
       ),
     });
   }
-  if (options.agentInstructions === "copilot" || options.agentInstructions === "both") {
+  if (
+    options.agentInstructions === "copilot" ||
+    options.agentInstructions === "both" ||
+    options.agentInstructions === "all"
+  ) {
     documents.push({
       name: "copilot-instructions.md",
       content: generateAgentInstructions(
         finalFacts,
         "copilot",
+        scanResult,
+        repoInfo,
+        options.subdir
+      ),
+    });
+  }
+
+  if (options.agentInstructions === "claude" || options.agentInstructions === "all") {
+    documents.push({
+      name: "CLAUDE.md",
+      content: generateAgentInstructions(
+        finalFacts,
+        "claude",
         scanResult,
         repoInfo,
         options.subdir

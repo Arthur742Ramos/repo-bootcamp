@@ -33,7 +33,7 @@ import {
   renderInteractiveHelp,
   renderFileList,
 } from "../src/interactive.js";
-import { createFixtureLlmClient } from "../src/agent.js";
+import { createFixtureLlmClient, PREFERRED_MODELS } from "../src/agent.js";
 import { getRepoTools } from "../src/tools.js";
 import { writeFile } from "fs/promises";
 
@@ -105,7 +105,7 @@ describe("InteractiveSession", () => {
     expect(mockCreateSession).toHaveBeenCalledWith(
       expect.objectContaining({
         events: { streaming: true },
-        model: "claude-sonnet-4.6",
+        model: PREFERRED_MODELS[0],
         systemMessage: {
           content: expect.stringContaining("expert assistant"),
         },

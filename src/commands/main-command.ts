@@ -226,6 +226,7 @@ const DOCUMENT_DESCRIPTIONS: [string, string][] = [
   ["DIFF.md", "Version comparison"],
   ["AGENTS.md", "Coding-agent context (AGENTS.md)"],
   ["copilot-instructions.md", "GitHub Copilot instructions"],
+  ["CLAUDE.md", "Claude Code instructions"],
 ];
 const ARTIFACT_DESCRIPTIONS: [string, string][] = [
   ["diagrams.mmd", "Mermaid diagrams"],
@@ -454,8 +455,12 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
     runStats.model = analysis.model;
   } catch (error: unknown) {
     progress.fail(`Analysis failed: ${(error as Error).message}`);
-    console.log(chalk.yellow("\nTip: Make sure you're authenticated with GitHub Copilot"));
-    console.log(chalk.gray("Run: gh auth status"));
+    if (!options.agent || options.agent === "copilot") {
+      console.log(chalk.yellow("\nTip: Make sure you're authenticated with GitHub Copilot"));
+      console.log(chalk.gray("Run: gh auth status"));
+    } else {
+      console.log(chalk.yellow(`Check the ${options.agent} CLI installation and authentication.`));
+    }
     await cleanupFailedRun();
     process.exit(1);
   }
@@ -757,7 +762,19 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
         interactiveScanResult,
         outputDir,
         facts,
-        { verbose: options.verbose, saveTranscript: options.transcript, model: options.model }
+        {
+          verbose: options.verbose,
+          saveTranscript: options.transcript,
+          model: options.model,
+          ...(options.agent
+            ? {
+                agent: options.agent,
+                agentCommand: options.agentCommand,
+                agentExecutable: options.agentExecutable,
+                agentArgs: options.agentArgs,
+              }
+            : {}),
+        }
       );
     } finally {
       if (!options.keepTemp && shouldCleanupRepo) {

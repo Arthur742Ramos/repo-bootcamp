@@ -9,6 +9,7 @@ import * as path from "path";
 import { createHash } from "crypto";
 import type { Tool } from "@microsoft/copilot-sdk";
 import type {
+  AgentSelection,
   AnalyzeRepoDependencies,
   BootcampOptions,
   LlmClient,
@@ -21,6 +22,7 @@ import type {
 } from "./types.js";
 import { getStyleConfig, type StyleConfig } from "./plugins.js";
 import { getRepoTools } from "./tools.js";
+import { createCommandLlmClient, validateAgentSelection } from "./agent-provider.js";
 import { validateRepoFacts, getMissingFieldsSummary, type ValidatedRepoFacts } from "./schema.js";
 import { getErrorMessage } from "./utils.js";
 import { readContainedFileSync } from "./fs-safe.js";
@@ -66,6 +68,7 @@ function getModelContextWindow(model?: string): number {
     return 200_000;
   }
   if (
+    normalized.includes("gpt-6") ||
     normalized.includes("gpt-5") ||
     normalized.includes("gpt-4") ||
     normalized.includes("gpt-4o") ||
@@ -308,7 +311,9 @@ export function resolveAnalysisInputs(
   options: BootcampOptions,
   styleConfigOverride?: StyleConfig
 ): ResolvedAnalysisInputs {
-  const fast = Boolean(options.fast);
+  validateAgentSelection(options);
+  const externalAgent = Boolean(options.agent && options.agent !== "copilot");
+  const fast = Boolean(options.fast || externalAgent);
   const styleConfig = styleConfigOverride || getStyleConfig(options.style);
   const customPrompt = readCustomPrompt(repoPath, options.repoPrompts);
   const systemPrompt = options.systemPrompt?.trim() || buildSystemPrompt(styleConfig, fast);
@@ -319,6 +324,9 @@ export function resolveAnalysisInputs(
     systemPrompt,
     customPrompt,
     formatStylePromptSection(styleConfig),
+    ...(externalAgent
+      ? [options.agent, options.agentCommand, options.agentExecutable, options.agentArgs ?? []]
+      : ["copilot-catalog-general-v2"]),
   ];
   return {
     fast,
@@ -545,6 +553,24 @@ Include 2-4 codeExamples showing key patterns/usage (short snippets of 5-15 line
 REMEMBER: Limit tool calls. After reading key files, produce output immediately. Don't over-research.`;
 }
 
+/** Bounded excerpts from the actual scan, respecting its file/scope selections. */
+export function formatSnapshotExcerpts(scanResult: ScanResult): string {
+  const allowed = new Set(
+    scanResult.files.filter((file) => !file.isDirectory).map((file) => file.path)
+  );
+  let remaining = 45_000;
+  const sections: string[] = [];
+  for (const [name, content] of scanResult.keySourceFiles) {
+    if (!allowed.has(name) || remaining <= 0) continue;
+    const excerpt = content.slice(0, Math.min(5_000, remaining));
+    const section = `### ${name}\n\`\`\`\n${excerpt}\n\`\`\``;
+    if (section.length > remaining) break;
+    sections.push(section);
+    remaining -= section.length;
+  }
+  return sections.join("\n\n") || "No source excerpts were available from the selected scan.";
+}
+
 /**
  * Create a fast analysis prompt with inline file contents (no tools needed)
  */
@@ -555,7 +581,8 @@ function createFastAnalysisPrompt(
   options: BootcampOptions,
   customPrompt?: string | null,
   styleConfig?: StyleConfig,
-  model?: string
+  model?: string,
+  snapshotOnly = false
 ): string {
   const resolvedStyle = styleConfig || getStyleConfig(options.style);
   const promptBudget = getPromptCharBudget(model);
@@ -570,45 +597,49 @@ function createFastAnalysisPrompt(
   ];
   const inlineContents: string[] = [];
 
-  for (const filename of keyFiles) {
-    const filePath = path.join(repoPath, filename);
-    if (fs.existsSync(filePath)) {
-      try {
-        const content = readContainedFileSync(repoPath, filename).substring(
-          0,
-          promptBudget.maxKeyFileChars
-        );
-        inlineContents.push(`### ${filename}\n\`\`\`\n${content}\n\`\`\``);
-      } catch (err: unknown) {
-        // Skip unreadable files
-        if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+  if (snapshotOnly || (options.agent && options.agent !== "copilot")) {
+    inlineContents.push(formatSnapshotExcerpts(scanResult));
+  } else {
+    for (const filename of keyFiles) {
+      const filePath = path.join(repoPath, filename);
+      if (fs.existsSync(filePath)) {
+        try {
+          const content = readContainedFileSync(repoPath, filename).substring(
+            0,
+            promptBudget.maxKeyFileChars
+          );
+          inlineContents.push(`### ${filename}\n\`\`\`\n${content}\n\`\`\``);
+        } catch (err: unknown) {
+          // Skip unreadable files
+          if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+        }
       }
     }
-  }
 
-  // Also try to read main entry point
-  const entryPoints = [
-    "index.ts",
-    "index.js",
-    "src/index.ts",
-    "src/index.js",
-    "main.py",
-    "lib.rs",
-    "main.go",
-  ];
-  for (const entry of entryPoints) {
-    const filePath = path.join(repoPath, entry);
-    if (fs.existsSync(filePath)) {
-      try {
-        const content = readContainedFileSync(repoPath, entry).substring(
-          0,
-          promptBudget.maxEntryPointChars
-        );
-        inlineContents.push(`### ${entry}\n\`\`\`\n${content}\n\`\`\``);
-        break; // Only include first found entry point
-      } catch (err: unknown) {
-        // Skip
-        if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+    // Also try to read main entry point
+    const entryPoints = [
+      "index.ts",
+      "index.js",
+      "src/index.ts",
+      "src/index.js",
+      "main.py",
+      "lib.rs",
+      "main.go",
+    ];
+    for (const entry of entryPoints) {
+      const filePath = path.join(repoPath, entry);
+      if (fs.existsSync(filePath)) {
+        try {
+          const content = readContainedFileSync(repoPath, entry).substring(
+            0,
+            promptBudget.maxEntryPointChars
+          );
+          inlineContents.push(`### ${entry}\n\`\`\`\n${content}\n\`\`\``);
+          break; // Only include first found entry point
+        } catch (err: unknown) {
+          // Skip
+          if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+        }
       }
     }
   }
@@ -759,7 +790,7 @@ function parseAndValidateRepoFacts(
   }
 
   if (!response || response.trim().length === 0) {
-    return { facts: null, errors: ["Empty response received from Copilot"] };
+    return { facts: null, errors: ["Empty response received from agent"] };
   }
 
   let parsed: unknown = null;
@@ -820,22 +851,26 @@ function parseAndValidateRepoFacts(
 
 /**
  * Fallback models to try, in order, when the Copilot account's own model list
- * cannot be read. Copilot model identifiers use dotted versions (for example
- * `claude-sonnet-4.5`), as the Copilot SDK documents.
+ * cannot be read. Prefer current general-purpose models, not premium
+ * reasoning models. These IDs are documented by the Copilot CLI reference.
  */
-export const PREFERRED_MODELS = ["claude-sonnet-4.6", "claude-sonnet-4.5"];
+export const PREFERRED_MODELS = ["gpt-6.2-sol", "claude-sonnet-5.5", "claude-haiku-5.5"];
 
 /** Minimal model metadata read from the Copilot SDK's `listModels()`. */
 export interface AvailableModelInfo {
   id: string;
   policy?: { state?: string };
+  capabilities?: { supports?: { toolCalls?: boolean } };
+  utility?: boolean;
+  modelPickerCategory?: string;
+  modelPickerPriceCategory?: string;
 }
 
 const CLAUDE_FAMILY_RANK: Record<string, number> = { opus: 0, sonnet: 1, haiku: 2 };
 const PLAIN_CLAUDE_MODEL_ID = /^claude-(opus|sonnet|haiku)-(\d+(?:\.\d+)*)$/;
 
 /**
- * Rank the Claude models an account offers: Opus before Sonnet before Haiku,
+ * Legacy opt-in ranking helper retained for API compatibility: Opus before Sonnet before Haiku,
  * newest version first. Variants with a suffix (such as `-fast`) and models
  * whose policy is disabled are skipped.
  */
@@ -864,14 +899,66 @@ export function rankAvailableClaudeModels(models: readonly AvailableModelInfo[])
   return [...new Set(ranked.map((entry) => entry.id))];
 }
 
+/** Select only enabled, broadly capable models by default. A user can still
+ * explicitly request a premium or legacy model with --model. New minor
+ * versions within a recognized modern family need no code change.
+ */
+export function rankAvailableGeneralModels(models: readonly AvailableModelInfo[]): string[] {
+  const ranked: Array<{ id: string; family: number; version: number[] }> = [];
+  for (const model of models) {
+    if (
+      !model ||
+      typeof model.id !== "string" ||
+      model.policy?.state === "disabled" ||
+      model.utility ||
+      model.capabilities?.supports?.toolCalls === false ||
+      model.modelPickerCategory === "powerful" ||
+      model.modelPickerPriceCategory === "high" ||
+      model.modelPickerPriceCategory === "very_high"
+    )
+      continue;
+    const gpt = /^gpt-(\d+(?:\.\d+)*)-(sol|luna)$/.exec(model.id);
+    const claude = /^claude-(sonnet|haiku)-(\d+(?:\.\d+)*)$/.exec(model.id);
+    if (gpt) {
+      const version = gpt[1].split(".").map(Number);
+      if (version[0] < 6) continue;
+      ranked.push({ id: model.id, family: gpt[2] === "sol" ? 0 : 3, version });
+    } else if (claude) {
+      const version = claude[2].split(".").map(Number);
+      if (version[0] < 5) continue;
+      ranked.push({ id: model.id, family: claude[1] === "sonnet" ? 1 : 2, version });
+    } else if (
+      model.id !== "auto" &&
+      !/opus|astra|fable|mythos|fast-mode/i.test(model.id) &&
+      !/^(gpt-|claude-)/i.test(model.id) &&
+      (model.modelPickerCategory === "versatile" || model.modelPickerCategory === "lightweight") &&
+      (model.modelPickerPriceCategory === "low" || model.modelPickerPriceCategory === "medium")
+    ) {
+      // A new model family can be selected using advertised capabilities and
+      // price tiers, rather than requiring a new hard-coded list.
+      ranked.push({ id: model.id, family: 4, version: [] });
+    }
+  }
+  ranked.sort((a, b) => {
+    if (a.family !== b.family) return a.family - b.family;
+    for (let i = 0; i < Math.max(a.version.length, b.version.length); i++) {
+      const delta = (b.version[i] ?? 0) - (a.version[i] ?? 0);
+      if (delta !== 0) return delta;
+    }
+    return a.id.localeCompare(b.id);
+  });
+  return [...new Set(ranked.map((model) => model.id))];
+}
+
 interface ModelListingClient {
+  nativeModelDefault?: string;
   start?: () => Promise<unknown>;
   listModels?: () => Promise<readonly AvailableModelInfo[]>;
 }
 
 /**
- * Models to try, best first: the account's available Claude models when the
- * client can list them, then the static fallbacks.
+ * Use the account's current eligible model catalog when available. Use
+ * documented fallbacks only when discovery is unavailable or empty.
  */
 export async function resolvePreferredModels(
   client: ModelListingClient,
@@ -880,8 +967,8 @@ export async function resolvePreferredModels(
   if (typeof client.listModels !== "function") return [...PREFERRED_MODELS];
   try {
     if (typeof client.start === "function") await client.start();
-    const available = rankAvailableClaudeModels(await client.listModels());
-    return [...new Set([...available, ...PREFERRED_MODELS])];
+    const catalog = await client.listModels();
+    return catalog.length ? rankAvailableGeneralModels(catalog) : [...PREFERRED_MODELS];
   } catch (error: unknown) {
     if (verbose) {
       console.log(chalk.gray(`Could not list Copilot models: ${getErrorMessage(error)}`));
@@ -997,7 +1084,10 @@ function resolveFixtureLlmClient(): LlmClient | null {
   return createFixtureLlmClient(response);
 }
 
-async function resolveLlmClient(dependencies?: AnalyzeRepoDependencies): Promise<LlmClient> {
+export async function resolveLlmClient(
+  dependencies?: AnalyzeRepoDependencies,
+  options: AgentSelection = {}
+): Promise<LlmClient> {
   if (dependencies?.client) {
     return dependencies.client;
   }
@@ -1008,7 +1098,9 @@ async function resolveLlmClient(dependencies?: AnalyzeRepoDependencies): Promise
   if (fixtureClient) {
     return fixtureClient;
   }
-  return await createDefaultLlmClient();
+  return options.agent && options.agent !== "copilot"
+    ? createCommandLlmClient(options)
+    : await createDefaultLlmClient();
 }
 
 /**
@@ -1020,6 +1112,13 @@ export async function createSessionWithFallback<TConfig extends Record<string, u
   verbose: boolean = false,
   overrideModel?: string
 ): Promise<{ session: TSession; model: string }> {
+  if (client.nativeModelDefault) {
+    const session = await client.createSession({
+      ...config,
+      ...(overrideModel ? { model: overrideModel } : {}),
+    });
+    return { session, model: overrideModel ?? client.nativeModelDefault };
+  }
   // If a specific model is requested, try it first
   const preferredModels = await resolvePreferredModels(client, verbose);
   const modelsToTry = overrideModel
@@ -1047,7 +1146,11 @@ export async function createSessionWithFallback<TConfig extends Record<string, u
     }
   }
 
-  // If all models failed, throw error
+  // Never escalate to premium or retired defaults when only those are offered.
+  if (modelsToTry.length === 0)
+    throw new Error(
+      "No eligible general-purpose models in the Copilot catalog. Select an available model with --model."
+    );
   throw new Error(`No available models. Tried: ${modelsToTry.join(", ")}`);
 }
 
@@ -1084,8 +1187,11 @@ export async function analyzeRepo(
     startTime: Date.now(),
   };
 
-  const client = await resolveLlmClient(dependencies);
-  const inputs = resolvedInputs || resolveAnalysisInputs(repoPath, options, styleConfigOverride);
+  const client = await resolveLlmClient(dependencies, options);
+  const inputs =
+    client.supportsTools === false && !resolvedInputs?.fast
+      ? resolveAnalysisInputs(repoPath, { ...options, fast: true }, styleConfigOverride)
+      : resolvedInputs || resolveAnalysisInputs(repoPath, options, styleConfigOverride);
   const { customPrompt, styleConfig: resolvedStyleConfig, systemPrompt } = inputs;
 
   if (customPrompt) {
@@ -1122,7 +1228,8 @@ export async function analyzeRepo(
         options,
         customPrompt,
         resolvedStyleConfig,
-        model
+        model,
+        client.supportsTools === false
       );
       let fullResponse = "";
       const responseStream = createResponseStreamHandler(options.verbose, onProgress);
@@ -1172,6 +1279,8 @@ export async function analyzeRepo(
       return { facts: facts as RepoFacts, stats };
     } catch (error: unknown) {
       throw new Error(`Fast analysis failed: ${getErrorMessage(error)}`, { cause: error });
+    } finally {
+      await client.stop();
     }
   }
 
@@ -1338,7 +1447,7 @@ No markdown, no explanations, just the JSON object starting with { and ending wi
         result.errors.forEach((e) => console.error(chalk.red(`  - ${e}`)));
       }
       console.error(chalk.gray("\nResponse preview:"), fullResponse.substring(0, 1000));
-      throw new Error("Failed to parse repo facts from Copilot response");
+      throw new Error("Failed to parse repo facts from agent response");
     }
 
     // Log any warnings

@@ -18,7 +18,7 @@ export default {
     audience: "all",
     focus: "all",
     style: "oss",
-    model: "claude-sonnet-4.6",
+    model: "gpt-6.2-sol", // Optional; omit for catalog-based selection
     maxFiles: 50000,
   },
   // Overrides parts of the style chosen above

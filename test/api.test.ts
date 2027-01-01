@@ -44,6 +44,10 @@ describe("api.ts exports", () => {
   it("does not export unexpected runtime values beyond the known set", () => {
     const expectedExports = [
       "analyzeRepo",
+      "createCommandLlmClient",
+      "getAgentInvocation",
+      "AGENT_PROVIDERS",
+      "parseAgentProvider",
       "createSessionWithFallback",
       "readCustomPrompt",
       "PREFERRED_MODELS",

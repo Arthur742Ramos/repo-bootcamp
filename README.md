@@ -32,7 +32,7 @@
 
 ## What It Does
 
-**Repo Bootcamp** uses the [Microsoft Copilot SDK](https://github.com/microsoft/copilot-sdk) and deterministic static analyzers to turn a repository into an interconnected, evidence-verified Day 1 onboarding kit — or run completely offline with `--no-ai`.
+**Repo Bootcamp** combines deterministic static analyzers with your choice of AI agent (Copilot SDK, Codex, Claude Code, or a custom local command) to turn a repository into an interconnected, evidence-verified Day 1 onboarding kit — or run completely offline with `--no-ai`.
 
 ```bash
 # Full AI-powered onboarding kit
@@ -54,11 +54,62 @@ _Generate comprehensive onboarding docs in under 60 seconds_
 
 </div>
 
+## Choose your AI agent
+
+Copilot remains the default and continues to use its repository-tool integration. Model discovery prefers current Sol and Sonnet families from the account catalog, then Haiku/Luna; premium reasoning models are not automatic defaults.
+Use an installed, authenticated CLI for other agents:
+
+```bash
+bootcamp https://github.com/owner/repo --agent codex
+bootcamp https://github.com/owner/repo --agent claude-code
+bootcamp ask ./my-repo "How do I run tests?" --agent codex
+bootcamp web --agent claude-code
+bootcamp ./my-repo --no-ai --agent-instructions all
+```
+
+Codex and Claude Code receive bounded evidence from Bootcamp's selected scan and
+run in a fresh temporary directory. They use prompt-only mode (not Copilot's
+live repository tools). Codex is launched with its read-only sandbox, shell tool and web search disabled, and user config ignored; Claude Code is asked to disable built-in tools and configured
+MCP servers. The CLIs manage their own authentication, billing, and platform
+policies. This is not an operating-system security boundary for arbitrary
+external agents. The selected provider (Copilot by default) may consume your subscription allowance or incur API charges when an AI request starts. Use `--no-ai` with untrusted or sensitive repositories if
+you cannot share repository excerpts with your chosen provider.
+
+For another agent, provide a **trusted local executable** that reads the JSON
+prompt envelope from stdin (fields `instructions`, `conversation`, `prompt`)
+and returns its final answer on stdout. For generation, the answer must be
+RepoFacts JSON; for Q&A, it should be text. For example:
+
+```bash
+bootcamp ./my-repo --agent command --agent-command node --agent-arg=/absolute/path/to/my-agent.mjs
+```
+
+The command is launched without a shell. Repeat `--agent-arg` for separate
+arguments; use `--agent-arg=--flag` for flags. Optional `--model` is exposed to
+the custom command as `REPO_BOOTCAMP_AGENT_MODEL`. The command must be explicitly
+selected by the local operator; it is never chosen by repository content or
+web request data. Use a native executable or Node wrapper on Windows (shell
+scripts and batch-file shims are not automatically run through a shell). If an npm
+installation provides only a `codex.cmd` or `claude.cmd` shim on PATH, pass the
+installed native executable explicitly with `--agent-executable C:\path\to\agent.exe`
+for generation and Q&A. The web server requires the native launcher on PATH.
+Actual provider launches on Windows need a separate install-route smoke test.
+The web server accepts the built-in providers only, selected at startup.
+Failures do not silently fall back to another provider. Generated facts from
+different providers have separate cache identities; custom commands and explicit
+native launchers bypass the facts cache because executable behavior can change.
+A timeout or cancellation stops waiting even if a provider helper holds an
+inherited pipe; provider-specific cleanup remains best effort.
+
+For direct agent integration, `bootcamp mcp` works independently of the model,
+and library callers can supply their own `LlmClient` (or use the new exported
+`createCommandLlmClient` adapter) through the existing analysis API.
+
 ## Key Capabilities
 
 - **Agentic exploration + Zod validation** — Copilot SDK explores the repository with bounded file/search tools, verifies every named path against the real checkout, and attaches matched source excerpts.
 - **Offline deterministic mode (`--no-ai`)** — Generate full onboarding kits and run all standalone analyzers (`scan`, `health`, `metrics`, `security`, `deps`, `radar`, `impact`, `coupling`, `cycles`, `owners`, `tasks`, `preflight`) without a Copilot token.
-- **Coding-agent context generation (`--agent-instructions`)** — Emit evidence-backed `AGENTS.md` and `copilot-instructions.md` files with verified commands, entrypoints, architecture, and CI gates.
+- **Coding-agent context generation (`--agent-instructions`)** — Emit evidence-backed `AGENTS.md`, `CLAUDE.md`, and `copilot-instructions.md` files with verified commands, entrypoints, architecture, and CI gates.
 - **Local MCP server (`bootcamp mcp`)** — Expose deterministic onboarding tools over stdio JSON-RPC so Copilot, VS Code, and other coding agents can query blast radius, tasks, deps, and facts directly.
 - **Multi-ecosystem & monorepo ready** — Extracts dependencies across npm, Cargo, pip/Poetry, Go, .NET/NuGet (`.csproj`/`Directory.Packages.props`), and Java (Maven/Gradle); supports `--subdir` and `--exclude` across commands, plus `publish --dest <dir>`.
 - **Private & self-hosted Git support** — Opt-in CLI `--auth` (SSH, credential helpers, provider tokens) and `--host-provider` / config `hosts` for GitHub Enterprise, self-hosted GitLab, Bitbucket, and Azure DevOps (`dev.azure.com`).
@@ -175,7 +226,7 @@ npm run format:check
 ## Requirements & Model Selection
 
 - **Runtime:** Node.js 22.18+ (22.x) or Node.js 24+ (recommended)
-- **AI mode:** Microsoft Copilot SDK access (queries your account for available Claude models — Opus, Sonnet, Haiku — and falls back to `claude-sonnet-4.6` / `claude-sonnet-4.5`; override with `--model`)
+- **AI mode:** an authenticated agent of your choice. Copilot SDK is the default (discovers available current general-purpose models; uses documented fallbacks when discovery is unavailable); Codex and Claude Code use their installed CLI and native model default, unless you set `--model`.
 - **Offline mode:** `--no-ai` and all standalone analyzers work with no Copilot token
 - **Optional:** `gh` CLI for `--create-issues` and `publish --create-pr`
 

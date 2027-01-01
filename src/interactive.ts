@@ -6,6 +6,7 @@
 import * as readline from "readline";
 import chalk from "chalk";
 import type {
+  AgentSelection,
   LlmClient,
   LlmSession,
   LlmSessionEvent,
@@ -20,11 +21,13 @@ import {
   createFixtureLlmClient,
   createSessionWithFallback,
   formatCustomPromptSection,
+  formatSnapshotExcerpts,
   getLlmToolCall,
   readCustomPrompt,
   readTestLlmFixtureResponse,
 } from "./agent.js";
 import { writeFile } from "fs/promises";
+import { createCommandLlmClient } from "./agent-provider.js";
 import { join } from "path";
 
 /**
@@ -182,6 +185,7 @@ export class InteractiveSession {
   private facts?: RepoFacts;
   private verbose: boolean;
   private modelOverride?: string;
+  private agentSelection: AgentSelection;
   private awaitingResponse = false;
   private activeResponse = "";
   private activeCitations: string[] = [];
@@ -193,7 +197,8 @@ export class InteractiveSession {
     scanResult: ScanResult,
     facts?: RepoFacts,
     verbose: boolean = false,
-    modelOverride?: string
+    modelOverride?: string,
+    agentSelection: AgentSelection = {}
   ) {
     this.repoPath = repoPath;
     this.repoInfo = repoInfo;
@@ -201,6 +206,7 @@ export class InteractiveSession {
     this.facts = facts;
     this.verbose = verbose;
     this.modelOverride = modelOverride;
+    this.agentSelection = agentSelection;
     this.transcript = {
       repoName: repoInfo.fullName,
       startedAt: new Date(),
@@ -212,29 +218,34 @@ export class InteractiveSession {
    * Initialize the Copilot session
    */
   async initialize(): Promise<void> {
-    this.client = await resolveInteractiveLlmClient();
+    this.client = await resolveInteractiveLlmClient(this.agentSelection);
+    const promptOnly = Boolean(
+      this.agentSelection.agent && this.agentSelection.agent !== "copilot"
+    );
 
-    const tools = getRepoTools({
-      repoPath: this.repoPath,
-      verbose: this.verbose,
-      onToolCall: (name, args) => {
-        if (this.verbose) {
-          console.log(
-            chalk.cyan(`\n[Tool] ${name}`),
-            chalk.gray(JSON.stringify(args).substring(0, 80))
-          );
-        }
-      },
-      onToolResult: (name, result) => {
-        if (this.verbose) {
-          console.log(chalk.green(`[Result] ${name}:`), chalk.gray(result.substring(0, 100)));
-        }
-      },
-    });
+    const tools = promptOnly
+      ? undefined
+      : getRepoTools({
+          repoPath: this.repoPath,
+          verbose: this.verbose,
+          onToolCall: (name, args) => {
+            if (this.verbose) {
+              console.log(
+                chalk.cyan(`\n[Tool] ${name}`),
+                chalk.gray(JSON.stringify(args).substring(0, 80))
+              );
+            }
+          },
+          onToolResult: (name, result) => {
+            if (this.verbose) {
+              console.log(chalk.green(`[Result] ${name}:`), chalk.gray(result.substring(0, 100)));
+            }
+          },
+        });
 
     // Create session
     const customPrompt = readCustomPrompt(this.repoPath);
-    const systemPrompt = `${INTERACTIVE_SYSTEM_PROMPT}${formatCustomPromptSection(customPrompt)}`;
+    const systemPrompt = `${promptOnly ? "Help developers understand the repository using only the provided scan and source excerpts. Cite files found in the evidence, do not invent line numbers, and say when information is missing." : INTERACTIVE_SYSTEM_PROMPT}${formatCustomPromptSection(customPrompt)}`;
 
     const { session } = await createSessionWithFallback(
       this.client,
@@ -249,7 +260,11 @@ export class InteractiveSession {
     this.session = session;
     this.session.on((event: LlmSessionEvent) => this.handleSessionEvent(event));
 
-    const contextMessage = createContextMessage(this.repoInfo, this.scanResult, this.facts);
+    const contextMessage =
+      createContextMessage(this.repoInfo, this.scanResult, this.facts) +
+      (promptOnly
+        ? "\n## Scanned source excerpts\n" + formatSnapshotExcerpts(this.scanResult)
+        : "");
     this.pendingContextPrompt = `Here is the repository context:\n\n${contextMessage}\n\nUse this context to answer questions about the repository.`;
   }
 
@@ -278,7 +293,8 @@ export class InteractiveSession {
     // Send question
     try {
       await this.session.sendAndWait({ prompt }, 120000);
-      this.pendingContextPrompt = null;
+      if (!this.agentSelection.agent || this.agentSelection.agent === "copilot")
+        this.pendingContextPrompt = null;
     } finally {
       this.awaitingResponse = false;
     }
@@ -352,7 +368,7 @@ export class InteractiveSession {
   }
 }
 
-async function resolveInteractiveLlmClient(): Promise<LlmClient> {
+async function resolveInteractiveLlmClient(options: AgentSelection): Promise<LlmClient> {
   // Shares the default + fixture client factories with agent.ts so both the
   // analysis and REPL paths exercise the same SDK contract (a single
   // `assistant.message_delta` fixture event).
@@ -361,7 +377,9 @@ async function resolveInteractiveLlmClient(): Promise<LlmClient> {
     return createFixtureLlmClient(fixtureResponse);
   }
 
-  return await createDefaultLlmClient();
+  return options.agent && options.agent !== "copilot"
+    ? createCommandLlmClient(options)
+    : await createDefaultLlmClient();
 }
 
 /**
@@ -414,7 +432,7 @@ export async function runInteractiveMode(
   scanResult: ScanResult,
   outputDir: string,
   facts?: RepoFacts,
-  options?: { verbose?: boolean; saveTranscript?: boolean; model?: string }
+  options?: AgentSelection & { verbose?: boolean; saveTranscript?: boolean; model?: string }
 ): Promise<void> {
   console.log(chalk.bold.cyan("\n=== Interactive Mode ==="));
   console.log(chalk.gray(`Repository: ${repoInfo.fullName}`));
@@ -430,11 +448,12 @@ export async function runInteractiveMode(
     scanResult,
     facts,
     options?.verbose,
-    options?.model
+    options?.model,
+    options
   );
 
   try {
-    console.log(chalk.gray("Initializing Copilot session..."));
+    console.log(chalk.gray(`Initializing ${options?.agent ?? "copilot"} session...`));
     await session.initialize();
     console.log(chalk.green("Ready!\n"));
 
@@ -542,9 +561,18 @@ export async function quickAsk(
   scanResult: ScanResult,
   question: string,
   verbose: boolean = false,
-  model?: string
+  model?: string,
+  agentSelection: AgentSelection = {}
 ): Promise<string> {
-  const session = new InteractiveSession(repoPath, repoInfo, scanResult, undefined, verbose, model);
+  const session = new InteractiveSession(
+    repoPath,
+    repoInfo,
+    scanResult,
+    undefined,
+    verbose,
+    model,
+    agentSelection
+  );
 
   try {
     await session.initialize();

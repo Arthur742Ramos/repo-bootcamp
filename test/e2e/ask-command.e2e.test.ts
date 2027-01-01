@@ -6,7 +6,7 @@ import { join } from "path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { spawnCli, waitForOutput } from "./helpers.js";
+import { runCli, spawnCli, waitForOutput } from "./helpers.js";
 
 async function createAskFixtureRepo(baseDir: string): Promise<string> {
   const repoDir = join(baseDir, "fixture-ask-repo");
@@ -69,6 +69,42 @@ describe("ask command", () => {
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
     tempDirs.length = 0;
   });
+
+  it("answers using a local prompt-only command and preserves stdout for the answer", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-ask-agent-e2e-"));
+    tempDirs.push(tempDir);
+    const repo = await createAskFixtureRepo(tempDir);
+    const script = join(tempDir, "ask.cjs");
+    await writeFile(
+      script,
+      `
+      const fs = require("node:fs");
+      const request = JSON.parse(fs.readFileSync(0, "utf8"));
+      if (!request.prompt.includes("Where is main?") ||
+          !request.prompt.includes("Fixture Ask Repo") ||
+          fs.existsSync("package.json")) process.exit(9);
+      console.log("Entrypoint: src/index.ts");
+    `
+    );
+    const result = await runCli(
+      [
+        "ask",
+        repo,
+        "Where is main?",
+        "--no-clone",
+        "--agent",
+        "command",
+        "--agent-command",
+        process.execPath,
+        "--agent-arg=" + script,
+      ],
+      { NODE_ENV: "test", REPO_BOOTCAMP_TEST_LLM_RESPONSE_FILE: undefined },
+      60_000,
+      tempDir
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("Entrypoint: src/index.ts");
+  }, 90_000);
 
   it("answers questions against a local repo through the real CLI process", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-ask-e2e-"));

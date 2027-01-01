@@ -62,6 +62,16 @@ beforeEach(() => {
   mockedGetStyleConfig.mockReturnValue(defaultStyleConfig);
 });
 
+it("does not forward a legacy Copilot config model to another agent", async () => {
+  mockedLoadConfig.mockResolvedValue({ defaults: { model: "claude-sonnet-4.6" } });
+  const options = makeOptions({ agent: "codex" });
+  await resolveRunConfiguration(options);
+  expect(options.model).toBeUndefined();
+  options.model = "explicit-model";
+  await resolveRunConfiguration(options);
+  expect(options.model).toBe("explicit-model");
+});
+
 describe("resolveOutputFormat", () => {
   it("returns markdown by default", () => {
     expect(resolveOutputFormat()).toBe("markdown");
