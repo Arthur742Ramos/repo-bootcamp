@@ -120,8 +120,8 @@ and library callers can supply their own `LlmClient` (or use the new exported
 Repo Bootcamp requires **Node.js 22.18+** on the 22.x line, or **Node.js 24+** (24 recommended).
 
 ```bash
-# Run via npx
-npx repo-bootcamp@2.1.0 https://github.com/sindresorhus/ky
+# Run from the GitHub release archive
+npx --package=https://github.com/Arthur742Ramos/repo-bootcamp/releases/download/v2.2.0/repo-bootcamp-2.2.0.tgz bootcamp https://github.com/sindresorhus/ky
 ```
 
 Or build from source:
@@ -184,7 +184,7 @@ Drop the composite action ([action.yml](./action.yml)) into any workflow to gate
     pr-summary: true
 ```
 
-`@v2` tracks the latest stable 2.x release; use `@v2.1.0` to pin a version.
+`@v2` tracks the latest stable 2.x release; use `@v2.2.0` to pin a version.
 
 ## MCP Server
 

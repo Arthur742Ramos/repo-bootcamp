@@ -1,6 +1,6 @@
 {
   "name": "repo-bootcamp",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Turn any public GitHub repository into a Day 1 onboarding kit using your choice of AI agent",
   "type": "module",
   "main": "dist/index.js",
