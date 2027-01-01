@@ -96,8 +96,10 @@ for generation and Q&A. The web server requires the native launcher on PATH.
 Actual provider launches on Windows need a separate install-route smoke test.
 The web server accepts the built-in providers only, selected at startup.
 Failures do not silently fall back to another provider. Generated facts from
-different providers have separate cache identities; custom commands bypass
-the facts cache because executable behavior can change.
+different providers have separate cache identities; custom commands and explicit
+native launchers bypass the facts cache because executable behavior can change.
+A timeout or cancellation stops waiting even if a provider helper holds an
+inherited pipe; provider-specific cleanup remains best effort.
 
 For direct agent integration, `bootcamp mcp` works independently of the model,
 and library callers can supply their own `LlmClient` (or use the new exported

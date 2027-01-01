@@ -475,6 +475,17 @@ describe("orchestrateAnalysis", () => {
       analysisStart: Date.now(),
     });
   };
+  it.each([
+    { agent: "command" as const, agentCommand: process.execPath },
+    { agent: "codex" as const, agentExecutable: process.execPath },
+    { agent: "claude-code" as const, agentExecutable: process.execPath },
+  ])("bypasses facts cache for mutable launcher %j", async (selection) => {
+    vi.mocked(readCache).mockResolvedValue(mockFacts);
+    await analyze(mockFacts, false, { ...defaultOptions, ...selection });
+    expect(analyzeRepoMock).toHaveBeenCalled();
+    expect(readCache).not.toHaveBeenCalled();
+    expect(writeCache).not.toHaveBeenCalled();
+  });
   it.each([false, true])(
     "fills only empty commands for cached=%s while preserving quickstart fields and source facts",
     async (cached) => {

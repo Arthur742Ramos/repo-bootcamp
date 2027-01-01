@@ -200,7 +200,10 @@ export async function orchestrateAnalysis({
     resolvedInputs
   );
   const cacheEligible =
-    !options.noCache && options.agent !== "command" && Boolean(repoInfo.commitSha);
+    !options.noCache &&
+    options.agent !== "command" &&
+    options.agentExecutable === undefined &&
+    Boolean(repoInfo.commitSha);
 
   if (cacheEligible) {
     const cachedFacts = await readCache(repoInfo.fullName, repoInfo.commitSha!, generationOptions);

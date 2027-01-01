@@ -169,6 +169,33 @@ describe("command-backed sessions", () => {
     }
   });
 
+  it("rejects at the deadline even if a detached helper holds inherited pipes", async () => {
+    const script = `
+      const { spawn } = require("node:child_process");
+      const helper = spawn(process.execPath, ["-e", "setTimeout(()=>{},4000)"], {
+        cwd: require("node:os").tmpdir(), detached: true, stdio: ["ignore", 1, 2], windowsHide: true
+      });
+      helper.unref();
+      process.stdin.resume();
+    `;
+    const c = createCommandLlmClient(options(script));
+    const session = await c.createSession({});
+    const start = Date.now();
+    await expect(session.sendAndWait({ prompt: "hello" }, 750)).rejects.toThrow("timed out");
+    expect(Date.now() - start).toBeLessThan(3000);
+    await c.stop();
+  });
+
+  it("cancels an active request without waiting for a provider close", async () => {
+    const c = createCommandLlmClient(options("process.stdin.resume();setInterval(()=>{},1000)"));
+    const session = await c.createSession({});
+    const request = session.sendAndWait({ prompt: "hello" }, 10000);
+    const rejection = expect(request).rejects.toThrow("request stopped");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await c.stop();
+    await rejection;
+  });
+
   it("does not launch a repo-relative executable from the agent scratch directory", async () => {
     const dir = await mkdtemp(join(tmpdir(), "bootcamp-provider-check-"));
     try {

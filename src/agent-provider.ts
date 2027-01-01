@@ -159,11 +159,13 @@ async function runCommand(
   prompt: string,
   model: string | undefined,
   timeoutMs: number,
-  active: Set<ChildProcessWithoutNullStreams>
+  active: Map<ChildProcessWithoutNullStreams, (error: Error) => void>
 ): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), "repo-bootcamp-agent-"));
+  const cleanup = () => rm(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+  let response: string;
   try {
-    return await new Promise<string>((resolvePromise, rejectPromise) => {
+    response = await new Promise<string>((resolvePromise, rejectPromise) => {
       const child = spawn(invocation.executable, invocation.args, {
         cwd,
         env: isolatedEnvironment(model),
@@ -172,20 +174,35 @@ async function runCommand(
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
-      active.add(child);
       const chunks: Buffer[] = [];
       let bytes = 0;
-      let failure: Error | undefined;
+      let settled = false;
+      const finish = (): boolean => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(timer);
+        active.delete(child);
+        return true;
+      };
       const fail = (error: Error): void => {
-        failure ??= error;
+        if (!finish()) return;
         stopProcess(child);
+        // Descendants can retain inherited pipes even after the direct process
+        // exits (especially on Windows). Do not wait for the close event on
+        // timeout, cancellation or output overflow.
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+        rejectPromise(error);
       };
       const timer = setTimeout(() => fail(new Error("Agent request timed out")), timeoutMs);
+      active.set(child, fail);
       child.stdout.on("data", (chunk: Buffer) => {
         bytes += chunk.length;
         if (bytes > MAX_OUTPUT_BYTES) {
           fail(new Error("Agent response exceeded the output limit"));
-        } else if (!failure) {
+        } else if (!settled) {
           chunks.push(chunk);
         }
       });
@@ -195,16 +212,16 @@ async function runCommand(
         fail(new Error("Agent prompt could not be sent", { cause: error }))
       );
       child.on("error", (error) => {
-        failure ??= new Error(
-          `Could not launch agent '${optionsLabel(invocation.executable)}'. Install and authenticate the CLI first. On Windows, use the native executable (not a .cmd shim) or pass --agent-executable for a built-in provider.`,
-          { cause: error }
+        fail(
+          new Error(
+            `Could not launch agent '${optionsLabel(invocation.executable)}'. Install and authenticate the CLI first. On Windows, use the native executable (not a .cmd shim) or pass --agent-executable for a built-in provider.`,
+            { cause: error }
+          )
         );
       });
       child.on("close", (code, signal) => {
-        clearTimeout(timer);
-        active.delete(child);
-        if (failure) rejectPromise(failure);
-        else if (code !== 0)
+        if (!finish()) return;
+        if (code !== 0)
           rejectPromise(
             new Error(
               `Agent exited unsuccessfully (${code ?? signal ?? "unknown"}). Check its installation and sign-in.`
@@ -218,10 +235,15 @@ async function runCommand(
       });
       child.stdin.end(prompt, "utf8");
     });
-  } finally {
-    // Only this newly created, private scratch directory is removed.
-    await rm(cwd, { recursive: true, force: true });
+  } catch (error) {
+    // On Windows a killed process may briefly retain directory handles.
+    // Never mask the original request error if cleanup cannot finish.
+    await cleanup().catch(() => undefined);
+    throw error;
   }
+  // Only this newly created, private scratch directory is removed.
+  await cleanup();
+  return response;
 }
 
 function optionsLabel(executable: string): string {
@@ -236,7 +258,7 @@ export function createCommandLlmClient(options: AgentSelection): LlmClient {
   validateAgentSelection(options);
   const provider = options.agent;
   if (!provider || provider === "copilot") throw new Error("Select a command-based agent");
-  const active = new Set<ChildProcessWithoutNullStreams>();
+  const active = new Map<ChildProcessWithoutNullStreams, (error: Error) => void>();
   return {
     nativeModelDefault: `${provider}:default`,
     supportsTools: false,
@@ -279,7 +301,7 @@ export function createCommandLlmClient(options: AgentSelection): LlmClient {
       };
     },
     async stop() {
-      for (const child of active) stopProcess(child);
+      for (const fail of active.values()) fail(new Error("Agent request stopped"));
     },
   };
 }
