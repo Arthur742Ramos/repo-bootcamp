@@ -196,6 +196,29 @@ describe("command-backed sessions", () => {
     await rejection;
   });
 
+  it("cancels a request before scratch setup can launch the provider", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bootcamp-cancel-check-"));
+    try {
+      const marker = join(dir, "launched");
+      const c = createCommandLlmClient(
+        options(
+          "require('node:fs').writeFileSync(process.argv[1], 'started');process.stdin.resume();console.log('ran')",
+          marker
+        )
+      );
+      const session = await c.createSession({});
+      const rejection = expect(session.sendAndWait({ prompt: "hello" }, 5000)).rejects.toThrow(
+        "request stopped"
+      );
+      await c.stop();
+      await rejection;
+      const { access } = await import("node:fs/promises");
+      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("does not launch a repo-relative executable from the agent scratch directory", async () => {
     const dir = await mkdtemp(join(tmpdir(), "bootcamp-provider-check-"));
     try {

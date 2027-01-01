@@ -159,12 +159,15 @@ async function runCommand(
   prompt: string,
   model: string | undefined,
   timeoutMs: number,
-  active: Map<ChildProcessWithoutNullStreams, (error: Error) => void>
+  active: Map<ChildProcessWithoutNullStreams, (error: Error) => void>,
+  isStopped: () => boolean
 ): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), "repo-bootcamp-agent-"));
   const cleanup = () => rm(cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
   let response: string;
   try {
+    // stop() can run while the asynchronous scratch setup is pending.
+    if (isStopped()) throw new Error("Agent request stopped");
     response = await new Promise<string>((resolvePromise, rejectPromise) => {
       const child = spawn(invocation.executable, invocation.args, {
         cwd,
@@ -259,6 +262,7 @@ export function createCommandLlmClient(options: AgentSelection): LlmClient {
   const provider = options.agent;
   if (!provider || provider === "copilot") throw new Error("Select a command-based agent");
   const active = new Map<ChildProcessWithoutNullStreams, (error: Error) => void>();
+  let stopEpoch = 0;
   return {
     nativeModelDefault: `${provider}:default`,
     supportsTools: false,
@@ -275,6 +279,8 @@ export function createCommandLlmClient(options: AgentSelection): LlmClient {
         async sendAndWait({ prompt }, timeoutMs = DEFAULT_TIMEOUT_MS) {
           if (busy) throw new Error("Agent session already has an active request");
           busy = true;
+          const requestEpoch = stopEpoch;
+          const isStopped = () => requestEpoch !== stopEpoch;
           try {
             const system =
               (config.systemMessage?.content ?? "") +
@@ -289,7 +295,15 @@ export function createCommandLlmClient(options: AgentSelection): LlmClient {
             const input = context(included);
             if (input.length > MAX_CONTEXT_CHARS)
               throw new Error("Agent prompt exceeded the context limit");
-            const answer = await runCommand(invocation, input, config.model, timeoutMs, active);
+            const answer = await runCommand(
+              invocation,
+              input,
+              config.model,
+              timeoutMs,
+              active,
+              isStopped
+            );
+            if (isStopped()) throw new Error("Agent request stopped");
             history.splice(0, history.length, ...included, { prompt, answer });
             for (const handler of listeners) {
               handler({ type: "assistant.message_delta", data: { deltaContent: answer } });
@@ -301,6 +315,7 @@ export function createCommandLlmClient(options: AgentSelection): LlmClient {
       };
     },
     async stop() {
+      stopEpoch++;
       for (const fail of active.values()) fail(new Error("Agent request stopped"));
     },
   };
