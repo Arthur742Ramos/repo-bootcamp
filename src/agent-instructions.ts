@@ -15,7 +15,7 @@ import {
 import { sourcePathCode } from "./source-links.js";
 import type { RepoFacts, RepoInfo, ScanResult } from "./types.js";
 
-export type AgentInstructionsTarget = "agents" | "copilot" | "both";
+export type AgentInstructionsTarget = "agents" | "copilot" | "claude" | "both" | "all";
 
 export function parseAgentInstructionsTarget(
   value: string | boolean | undefined
@@ -23,11 +23,17 @@ export function parseAgentInstructionsTarget(
   if (value === undefined || value === false) return undefined;
   if (value === true || value === "") return "both";
   const normalized = value.trim().toLowerCase();
-  if (normalized === "agents" || normalized === "copilot" || normalized === "both") {
+  if (
+    normalized === "agents" ||
+    normalized === "copilot" ||
+    normalized === "claude" ||
+    normalized === "both" ||
+    normalized === "all"
+  ) {
     return normalized;
   }
   throw new Error(
-    `Invalid --agent-instructions value: ${JSON.stringify(value)}. Use: agents, copilot, or both.`
+    `Invalid --agent-instructions value: ${JSON.stringify(value)}. Use: agents, copilot, claude, both, or all.`
   );
 }
 
@@ -37,18 +43,19 @@ export function parseAgentInstructionsTarget(
  */
 export function generateAgentInstructions(
   facts: RepoFacts,
-  variant: "agents" | "copilot",
+  variant: "agents" | "copilot" | "claude",
   scanResult?: Pick<ScanResult, "files" | "keySourceFiles" | "monorepo" | "commands">,
   repoInfo?: RepoInfo,
   scope?: string
 ): string {
   const lines: string[] = [];
-  const title = variant === "copilot" ? "# Copilot Instructions" : "# AGENTS.md";
+  const filename = variant === "claude" ? "CLAUDE.md" : "AGENTS.md";
+  const title = variant === "copilot" ? "# Copilot Instructions" : `# ${filename}`;
   const selectedScope = scope?.trim();
   const installNote =
     variant === "copilot"
       ? `> Copy this file to \`.github/copilot-instructions.md\` in the target repository.${selectedScope ? ` These instructions cover \`${selectedScope}\`; paths and commands are relative to that package.` : ""}`
-      : `> Copy this file to \`${selectedScope ? `${selectedScope}/` : ""}AGENTS.md\` in the target repository.`;
+      : `> Copy this file to \`${selectedScope ? `${selectedScope}/` : ""}${filename}\` in the target repository.`;
 
   lines.push(title, "");
   lines.push(installNote, "");

@@ -9,7 +9,7 @@ import {
   cleanupRepository,
   scanRepositoryFiles,
 } from "../services/clone-service.js";
-import type { RepoInfo, ScanResult } from "../types.js";
+import type { AgentSelection, RepoInfo, ScanResult } from "../types.js";
 import { DEFAULT_MAX_FILES } from "../scan-limits.js";
 
 /**
@@ -22,7 +22,7 @@ import { DEFAULT_MAX_FILES } from "../scan-limits.js";
  */
 export async function runAskCommand(
   repoUrl: string,
-  options: {
+  options: AgentSelection & {
     branch?: string;
     verbose?: boolean;
     model?: string;
@@ -114,12 +114,35 @@ export async function runAskCommand(
     failureLabel = oneShot ? "Ask failed" : "Interactive mode failed";
     if (oneShot) {
       // quickAsk streams the answer to stdout and returns it — no REPL, no transcript.
-      await quickAsk(repoPath, repoInfo, scanResult, question!, options.verbose, options.model);
+      await quickAsk(
+        repoPath,
+        repoInfo,
+        scanResult,
+        question!,
+        options.verbose,
+        options.model,
+        ...(options.agent
+          ? [
+              {
+                agent: options.agent,
+                agentCommand: options.agentCommand,
+                agentArgs: options.agentArgs,
+              },
+            ]
+          : [])
+      );
     } else {
       await runInteractiveMode(repoPath, repoInfo, scanResult, process.cwd(), undefined, {
         verbose: options.verbose,
         saveTranscript: true,
         model: options.model,
+        ...(options.agent
+          ? {
+              agent: options.agent,
+              agentCommand: options.agentCommand,
+              agentArgs: options.agentArgs,
+            }
+          : {}),
       });
     }
   } catch (error: unknown) {

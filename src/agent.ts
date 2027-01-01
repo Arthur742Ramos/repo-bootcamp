@@ -9,6 +9,7 @@ import * as path from "path";
 import { createHash } from "crypto";
 import type { Tool } from "@microsoft/copilot-sdk";
 import type {
+  AgentSelection,
   AnalyzeRepoDependencies,
   BootcampOptions,
   LlmClient,
@@ -21,6 +22,7 @@ import type {
 } from "./types.js";
 import { getStyleConfig, type StyleConfig } from "./plugins.js";
 import { getRepoTools } from "./tools.js";
+import { createCommandLlmClient, validateAgentSelection } from "./agent-provider.js";
 import { validateRepoFacts, getMissingFieldsSummary, type ValidatedRepoFacts } from "./schema.js";
 import { getErrorMessage } from "./utils.js";
 import { readContainedFileSync } from "./fs-safe.js";
@@ -308,7 +310,9 @@ export function resolveAnalysisInputs(
   options: BootcampOptions,
   styleConfigOverride?: StyleConfig
 ): ResolvedAnalysisInputs {
-  const fast = Boolean(options.fast);
+  validateAgentSelection(options);
+  const externalAgent = Boolean(options.agent && options.agent !== "copilot");
+  const fast = Boolean(options.fast || externalAgent);
   const styleConfig = styleConfigOverride || getStyleConfig(options.style);
   const customPrompt = readCustomPrompt(repoPath, options.repoPrompts);
   const systemPrompt = options.systemPrompt?.trim() || buildSystemPrompt(styleConfig, fast);
@@ -319,6 +323,7 @@ export function resolveAnalysisInputs(
     systemPrompt,
     customPrompt,
     formatStylePromptSection(styleConfig),
+    ...(externalAgent ? [options.agent, options.agentCommand, options.agentArgs ?? []] : []),
   ];
   return {
     fast,
@@ -545,6 +550,24 @@ Include 2-4 codeExamples showing key patterns/usage (short snippets of 5-15 line
 REMEMBER: Limit tool calls. After reading key files, produce output immediately. Don't over-research.`;
 }
 
+/** Bounded excerpts from the actual scan, respecting its file/scope selections. */
+export function formatSnapshotExcerpts(scanResult: ScanResult): string {
+  const allowed = new Set(
+    scanResult.files.filter((file) => !file.isDirectory).map((file) => file.path)
+  );
+  let remaining = 45_000;
+  const sections: string[] = [];
+  for (const [name, content] of scanResult.keySourceFiles) {
+    if (!allowed.has(name) || remaining <= 0) continue;
+    const excerpt = content.slice(0, Math.min(5_000, remaining));
+    const section = `### ${name}\n\`\`\`\n${excerpt}\n\`\`\``;
+    if (section.length > remaining) break;
+    sections.push(section);
+    remaining -= section.length;
+  }
+  return sections.join("\n\n") || "No source excerpts were available from the selected scan.";
+}
+
 /**
  * Create a fast analysis prompt with inline file contents (no tools needed)
  */
@@ -555,7 +578,8 @@ function createFastAnalysisPrompt(
   options: BootcampOptions,
   customPrompt?: string | null,
   styleConfig?: StyleConfig,
-  model?: string
+  model?: string,
+  snapshotOnly = false
 ): string {
   const resolvedStyle = styleConfig || getStyleConfig(options.style);
   const promptBudget = getPromptCharBudget(model);
@@ -570,45 +594,49 @@ function createFastAnalysisPrompt(
   ];
   const inlineContents: string[] = [];
 
-  for (const filename of keyFiles) {
-    const filePath = path.join(repoPath, filename);
-    if (fs.existsSync(filePath)) {
-      try {
-        const content = readContainedFileSync(repoPath, filename).substring(
-          0,
-          promptBudget.maxKeyFileChars
-        );
-        inlineContents.push(`### ${filename}\n\`\`\`\n${content}\n\`\`\``);
-      } catch (err: unknown) {
-        // Skip unreadable files
-        if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+  if (snapshotOnly || (options.agent && options.agent !== "copilot")) {
+    inlineContents.push(formatSnapshotExcerpts(scanResult));
+  } else {
+    for (const filename of keyFiles) {
+      const filePath = path.join(repoPath, filename);
+      if (fs.existsSync(filePath)) {
+        try {
+          const content = readContainedFileSync(repoPath, filename).substring(
+            0,
+            promptBudget.maxKeyFileChars
+          );
+          inlineContents.push(`### ${filename}\n\`\`\`\n${content}\n\`\`\``);
+        } catch (err: unknown) {
+          // Skip unreadable files
+          if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+        }
       }
     }
-  }
 
-  // Also try to read main entry point
-  const entryPoints = [
-    "index.ts",
-    "index.js",
-    "src/index.ts",
-    "src/index.js",
-    "main.py",
-    "lib.rs",
-    "main.go",
-  ];
-  for (const entry of entryPoints) {
-    const filePath = path.join(repoPath, entry);
-    if (fs.existsSync(filePath)) {
-      try {
-        const content = readContainedFileSync(repoPath, entry).substring(
-          0,
-          promptBudget.maxEntryPointChars
-        );
-        inlineContents.push(`### ${entry}\n\`\`\`\n${content}\n\`\`\``);
-        break; // Only include first found entry point
-      } catch (err: unknown) {
-        // Skip
-        if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+    // Also try to read main entry point
+    const entryPoints = [
+      "index.ts",
+      "index.js",
+      "src/index.ts",
+      "src/index.js",
+      "main.py",
+      "lib.rs",
+      "main.go",
+    ];
+    for (const entry of entryPoints) {
+      const filePath = path.join(repoPath, entry);
+      if (fs.existsSync(filePath)) {
+        try {
+          const content = readContainedFileSync(repoPath, entry).substring(
+            0,
+            promptBudget.maxEntryPointChars
+          );
+          inlineContents.push(`### ${entry}\n\`\`\`\n${content}\n\`\`\``);
+          break; // Only include first found entry point
+        } catch (err: unknown) {
+          // Skip
+          if (process.env.DEBUG) console.error("[debug]", getErrorMessage(err));
+        }
       }
     }
   }
@@ -759,7 +787,7 @@ function parseAndValidateRepoFacts(
   }
 
   if (!response || response.trim().length === 0) {
-    return { facts: null, errors: ["Empty response received from Copilot"] };
+    return { facts: null, errors: ["Empty response received from agent"] };
   }
 
   let parsed: unknown = null;
@@ -865,6 +893,7 @@ export function rankAvailableClaudeModels(models: readonly AvailableModelInfo[])
 }
 
 interface ModelListingClient {
+  nativeModelDefault?: string;
   start?: () => Promise<unknown>;
   listModels?: () => Promise<readonly AvailableModelInfo[]>;
 }
@@ -997,7 +1026,10 @@ function resolveFixtureLlmClient(): LlmClient | null {
   return createFixtureLlmClient(response);
 }
 
-async function resolveLlmClient(dependencies?: AnalyzeRepoDependencies): Promise<LlmClient> {
+export async function resolveLlmClient(
+  dependencies?: AnalyzeRepoDependencies,
+  options: AgentSelection = {}
+): Promise<LlmClient> {
   if (dependencies?.client) {
     return dependencies.client;
   }
@@ -1008,7 +1040,9 @@ async function resolveLlmClient(dependencies?: AnalyzeRepoDependencies): Promise
   if (fixtureClient) {
     return fixtureClient;
   }
-  return await createDefaultLlmClient();
+  return options.agent && options.agent !== "copilot"
+    ? createCommandLlmClient(options)
+    : await createDefaultLlmClient();
 }
 
 /**
@@ -1020,6 +1054,13 @@ export async function createSessionWithFallback<TConfig extends Record<string, u
   verbose: boolean = false,
   overrideModel?: string
 ): Promise<{ session: TSession; model: string }> {
+  if (client.nativeModelDefault) {
+    const session = await client.createSession({
+      ...config,
+      ...(overrideModel ? { model: overrideModel } : {}),
+    });
+    return { session, model: overrideModel ?? client.nativeModelDefault };
+  }
   // If a specific model is requested, try it first
   const preferredModels = await resolvePreferredModels(client, verbose);
   const modelsToTry = overrideModel
@@ -1084,8 +1125,11 @@ export async function analyzeRepo(
     startTime: Date.now(),
   };
 
-  const client = await resolveLlmClient(dependencies);
-  const inputs = resolvedInputs || resolveAnalysisInputs(repoPath, options, styleConfigOverride);
+  const client = await resolveLlmClient(dependencies, options);
+  const inputs =
+    client.supportsTools === false && !resolvedInputs?.fast
+      ? resolveAnalysisInputs(repoPath, { ...options, fast: true }, styleConfigOverride)
+      : resolvedInputs || resolveAnalysisInputs(repoPath, options, styleConfigOverride);
   const { customPrompt, styleConfig: resolvedStyleConfig, systemPrompt } = inputs;
 
   if (customPrompt) {
@@ -1122,7 +1166,8 @@ export async function analyzeRepo(
         options,
         customPrompt,
         resolvedStyleConfig,
-        model
+        model,
+        client.supportsTools === false
       );
       let fullResponse = "";
       const responseStream = createResponseStreamHandler(options.verbose, onProgress);
@@ -1172,6 +1217,8 @@ export async function analyzeRepo(
       return { facts: facts as RepoFacts, stats };
     } catch (error: unknown) {
       throw new Error(`Fast analysis failed: ${getErrorMessage(error)}`, { cause: error });
+    } finally {
+      await client.stop();
     }
   }
 
@@ -1338,7 +1385,7 @@ No markdown, no explanations, just the JSON object starting with { and ending wi
         result.errors.forEach((e) => console.error(chalk.red(`  - ${e}`)));
       }
       console.error(chalk.gray("\nResponse preview:"), fullResponse.substring(0, 1000));
-      throw new Error("Failed to parse repo facts from Copilot response");
+      throw new Error("Failed to parse repo facts from agent response");
     }
 
     // Log any warnings

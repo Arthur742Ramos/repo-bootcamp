@@ -104,6 +104,8 @@ interface AnalysisJob {
 export interface RegisterRoutesOptions {
   /** Reuse one shallow checkout across follow-up /ask questions for the lifetime of a job. */
   reuseAskCheckout?: boolean;
+  /** Trusted server operator choice; request bodies cannot select a process. */
+  agent?: Exclude<BootcampOptions["agent"], "command">;
 }
 
 // In-memory job storage
@@ -821,6 +823,7 @@ export function registerRoutes(app: Application, routeOptions: RegisterRoutesOpt
           return;
         }
         const options = buildWebOptions(suppliedOptions);
+        if (routeOptions.agent) options.agent = routeOptions.agent;
         try {
           normalizeScanScope(options);
         } catch {
@@ -1039,7 +1042,12 @@ export function registerRoutes(app: Application, routeOptions: RegisterRoutesOpt
           checkout.scanResult,
           question,
           false,
-          typeof stats.model === "string" && stats.model !== "cache" ? stats.model : undefined
+          typeof stats.model === "string" &&
+            stats.model !== "cache" &&
+            !stats.model.endsWith(":default")
+            ? stats.model
+            : undefined,
+          ...(routeOptions.agent ? [{ agent: routeOptions.agent }] : [])
         );
         const payload = { answer, html: markdownToHtml(answer, { linkedFiles: job.result.files }) };
         if (!job.askCache) job.askCache = new Map();

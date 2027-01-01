@@ -24,13 +24,29 @@ import { runParallelAnalysis, computeRepoHealth, computeCodebaseMetrics } from "
 import { extractDependencies, analyzeSecurityPatterns } from "repo-bootcamp/lib";
 ```
 
+## Select a backend
+
+The default `analyzeRepo` path retains Copilot's model discovery and tools.
+Set `BootcampOptions.agent` to `"codex"`, `"claude-code"`, or `"command"`
+to use the prompt-only adapters. For a custom local command, set
+`agentCommand` and optionally `agentArgs`. Alternatively, inject a custom
+`LlmClient` via `AnalyzeRepoDependencies.client` or `createClient`. A client
+with `supportsTools: false` receives bounded scan excerpts; a client that sets
+`nativeModelDefault` skips Copilot-specific model fallbacks. The curated API
+exports `createCommandLlmClient`, `getAgentInvocation`, `AGENT_PROVIDERS`, and
+`parseAgentProvider` as well as the associated selection types.
+
+The command adapter is for trusted local programs, not arbitrary executable
+paths provided by a repository or remote request. See
+[the adapter protocol](../README.md#choose-your-ai-agent).
+
 ## Subpath Exports
 
 | Subpath                                                    | Contents                                                                                                     |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `repo-bootcamp` / `repo-bootcamp/api`                      | Curated high-level analysis, generation, deterministic facts, agent instructions, SARIF, and MCP server APIs |
 | `repo-bootcamp/lib`                                        | Broad internal module barrel                                                                                 |
-| `repo-bootcamp/agent`                                      | Copilot SDK agentic session & model fallback                                                                 |
+| `repo-bootcamp/agent`                                      | Agentic analysis session & model fallback                                                                    |
 | `repo-bootcamp/analysis`                                   | Parallel deterministic analyzers (`runParallelAnalysis`)                                                     |
 | `repo-bootcamp/generator`                                  | Markdown kit document generators                                                                             |
 | `repo-bootcamp/deps`                                       | Multi-ecosystem dependency extraction (npm, Cargo, pip/Poetry, Go, .NET/NuGet, Maven/Gradle)                 |

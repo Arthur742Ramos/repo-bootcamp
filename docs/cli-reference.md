@@ -29,6 +29,25 @@ For local paths, Bootcamp analyzes the current working tree, not the branch
 named by `--branch`. To inspect a different branch, pass a checkout of that
 branch. Bootcamp does not switch branches in your local checkout.
 
+### Select an agent
+
+```bash
+bootcamp <repo-url> --agent codex
+bootcamp <repo-url> --agent claude-code
+bootcamp ask ./repo "Where is the entrypoint?" --agent codex
+bootcamp web --agent claude-code
+bootcamp ./repo --agent command --agent-command node --agent-arg=/absolute/path/to/adapter.mjs
+```
+
+Copilot remains the default, including its existing model discovery. Codex and
+Claude Code use the installed CLI and bounded scan excerpts; pass an explicit
+`--model` to override their native defaults. The custom command receives a JSON
+prompt on stdin and returns final output on stdout; it must be a trusted local
+program. No provider falls back to another automatically. Web applies the
+server operator's built-in provider choice, not request payloads. See
+[agent selection and scope](../README.md#choose-your-ai-agent) for security,
+authentication, and command-adapter details.
+
 ### Fast Mode
 
 ```bash
@@ -894,41 +913,44 @@ a package path manually. The temporary checkout is removed after discovery.
 
 A manager-only exception applies when the explicitly supplied outer repository declares pnpm and its `pnpm-workspace.yaml` proves that the selected package is a member: default install and script commands use pnpm unless the child declares its own manager or lockfile (including npm locks). Only bounded root manager/membership metadata is considered; no parent sources or dependencies are imported. Empty, malformed, dynamic or unsupported declarations, excluded evidence, and nearer workspace boundaries leave selected detection unchanged. Qualification conservatively honors root-relative and absolute `--exclude` patterns; it never searches beyond the supplied repository. Literal paths and ordinary `*`/`**` workspace patterns, with exclusions, are supported. Packages under `node_modules` or `bower_components` remain excluded from inherited workspace context, as in native pnpm discovery, including contained aliases. Remote source links include the selected directory prefix.
 
-| Option                        | Description                                                                            | Default             |
-| ----------------------------- | -------------------------------------------------------------------------------------- | ------------------- |
-| `-b, --branch <branch>`       | Branch or tag to analyze (also used by remote onboarding clone instructions)           | default branch      |
-| `-f, --focus <focus>`         | Focus: onboarding, architecture, contributing, all                                     | `all`               |
-| `-a, --audience <type>`       | Target: all, backend, frontend, sre                                                    | `all`               |
-| `-o, --output <dir>`          | Output directory                                                                       | `./bootcamp-{repo}` |
-| `--format <format>`           | Output format: markdown, html, pdf                                                     | `markdown`          |
-| `-m, --max-files <n>`         | Maximum files and directories to scan; a kit that hits the limit is marked partial     | `50000`             |
-| `--subdir <path>`             | Scope file scanning and onboarding evidence to a repository directory                  | repository root     |
-| `--model <model>`             | Override model selection                                                               | auto                |
-| `-s, --style <style>`         | Output style: corporate, startup, oss, academic, minimal                               | `oss`               |
-| `-i, --interactive`           | Start Q&A mode after generation                                                        | false               |
-| `--transcript`                | Save Q&A session to TRANSCRIPT.md                                                      | false               |
-| `-c, --compare <ref>`         | Compare with git ref, generate DIFF.md                                                 | -                   |
-| `--create-issues`             | Create GitHub issues from FIRST_TASKS                                                  | false               |
-| `--dry-run`                   | Preview issues without creating                                                        | false               |
-| `--render-diagrams [format]`  | Render Mermaid to SVG/PNG (requires mermaid-cli)                                       | `svg`               |
-| `--json-only`                 | Only generate repo_facts.json                                                          | false               |
-| `--no-clone`                  | Use a local directory path instead of cloning                                          | false               |
-| `--full-clone`                | Full clone instead of shallow (slower, full history)                                   | false               |
-| `--repo-prompts <path>`       | Path to custom prompts file (default: `.bootcamp-prompts.md` in target repo)           | -                   |
-| `--no-cache`                  | Skip reading/writing the analysis cache                                                | false               |
-| `--fast`                      | Fast mode: inline key files, skip tools, much faster (~15-30s)                         | false               |
-| `--no-ai`                     | Offline deterministic kit generation without calling an LLM                            | false               |
-| `--agent-instructions [kind]` | Also generate `AGENTS.md` (`agents`), `copilot-instructions.md` (`copilot`), or `both` | -                   |
-| `--auth`                      | Opt-in CLI Git credentials, SSH keys, and provider tokens for private repos            | false               |
-| `--host-provider <spec...>`   | Map a self-hosted Git host to a provider (e.g. `git.example.com=github`)               | -                   |
-| `--exclude <globs...>`        | Extra glob patterns to skip during scanning (repeatable)                               | -                   |
-| `--keep-temp`                 | Keep temporary clone                                                                   | false               |
-| `-w, --watch`                 | Watch mode: re-run analysis on new commits                                             | false               |
-| `--watch-interval <seconds>`  | Polling interval for watch mode in seconds                                             | `30`                |
-| `--watch-force`               | Allow destructive `git reset --hard` fallback in watch mode                            | false               |
-| `--stats`                     | Show detailed statistics                                                               | false               |
-| `-v, --verbose`               | Show tool calls and reasoning                                                          | false               |
-| `-q, --quiet`                 | Suppress banner/progress; print only the output path (scripting/CI)                    | false               |
+| Option                         | Description                                                                                                   | Default             |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `-b, --branch <branch>`        | Branch or tag to analyze (also used by remote onboarding clone instructions)                                  | default branch      |
+| `-f, --focus <focus>`          | Focus: onboarding, architecture, contributing, all                                                            | `all`               |
+| `-a, --audience <type>`        | Target: all, backend, frontend, sre                                                                           | `all`               |
+| `-o, --output <dir>`           | Output directory                                                                                              | `./bootcamp-{repo}` |
+| `--format <format>`            | Output format: markdown, html, pdf                                                                            | `markdown`          |
+| `-m, --max-files <n>`          | Maximum files and directories to scan; a kit that hits the limit is marked partial                            | `50000`             |
+| `--subdir <path>`              | Scope file scanning and onboarding evidence to a repository directory                                         | repository root     |
+| `--model <model>`              | Override model selection for the selected agent                                                               | auto                |
+| `--agent <provider>`           | AI backend: copilot, codex, claude-code, command                                                              | copilot             |
+| `--agent-command <executable>` | Trusted local executable (command backend only)                                                               | -                   |
+| `--agent-arg <arg>`            | Repeatable executable argument, use = for flags                                                               | -                   |
+| `-s, --style <style>`          | Output style: corporate, startup, oss, academic, minimal                                                      | `oss`               |
+| `-i, --interactive`            | Start Q&A mode after generation                                                                               | false               |
+| `--transcript`                 | Save Q&A session to TRANSCRIPT.md                                                                             | false               |
+| `-c, --compare <ref>`          | Compare with git ref, generate DIFF.md                                                                        | -                   |
+| `--create-issues`              | Create GitHub issues from FIRST_TASKS                                                                         | false               |
+| `--dry-run`                    | Preview issues without creating                                                                               | false               |
+| `--render-diagrams [format]`   | Render Mermaid to SVG/PNG (requires mermaid-cli)                                                              | `svg`               |
+| `--json-only`                  | Only generate repo_facts.json                                                                                 | false               |
+| `--no-clone`                   | Use a local directory path instead of cloning                                                                 | false               |
+| `--full-clone`                 | Full clone instead of shallow (slower, full history)                                                          | false               |
+| `--repo-prompts <path>`        | Path to custom prompts file (default: `.bootcamp-prompts.md` in target repo)                                  | -                   |
+| `--no-cache`                   | Skip reading/writing the analysis cache                                                                       | false               |
+| `--fast`                       | Fast mode: inline key files, skip tools, much faster (~15-30s)                                                | false               |
+| `--no-ai`                      | Offline deterministic kit generation without calling an LLM                                                   | false               |
+| `--agent-instructions [kind]`  | Generate `AGENTS.md` (`agents`), Copilot instructions, `CLAUDE.md` (`claude`), `both` (legacy pair), or `all` | -                   |
+| `--auth`                       | Opt-in CLI Git credentials, SSH keys, and provider tokens for private repos                                   | false               |
+| `--host-provider <spec...>`    | Map a self-hosted Git host to a provider (e.g. `git.example.com=github`)                                      | -                   |
+| `--exclude <globs...>`         | Extra glob patterns to skip during scanning (repeatable)                                                      | -                   |
+| `--keep-temp`                  | Keep temporary clone                                                                                          | false               |
+| `-w, --watch`                  | Watch mode: re-run analysis on new commits                                                                    | false               |
+| `--watch-interval <seconds>`   | Polling interval for watch mode in seconds                                                                    | `30`                |
+| `--watch-force`                | Allow destructive `git reset --hard` fallback in watch mode                                                   | false               |
+| `--stats`                      | Show detailed statistics                                                                                      | false               |
+| `-v, --verbose`                | Show tool calls and reasoning                                                                                 | false               |
+| `-q, --quiet`                  | Suppress banner/progress; print only the output path (scripting/CI)                                           | false               |
 
 ## Commands
 

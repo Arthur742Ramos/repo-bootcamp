@@ -90,6 +90,33 @@ describe("CLI option routing past root-command flag collisions", () => {
     ({ program } = await import("../src/cli.js"));
   });
 
+  it("routes selected native and arbitrary trusted command agents without losing repeatable args", async () => {
+    await runArgv([
+      "./repo",
+      "--agent",
+      "command",
+      "--agent-command",
+      "node",
+      "--agent-arg=--flag",
+      "--agent-arg=value",
+    ]);
+    expect(runMainCommand).toHaveBeenCalledWith(
+      "./repo",
+      expect.objectContaining({
+        agent: "command",
+        agentCommand: "node",
+        agentArgs: ["--flag", "value"],
+      })
+    );
+    await runArgv(["ask", "./repo", "what?", "--agent", "codex"]);
+    expect(runAskCommand).toHaveBeenCalledWith(
+      "./repo",
+      expect.objectContaining({ agent: "codex", question: "what?" })
+    );
+    await runArgv(["web", "--agent", "claude-code"]);
+    expect(startServer).toHaveBeenCalledWith(3000, undefined, { agent: "claude-code" });
+  });
+
   it.each([
     ["preflight", "./repo", "--subdir", "packages/api space"],
     ["--subdir", "packages/api space", "preflight", "./repo"],

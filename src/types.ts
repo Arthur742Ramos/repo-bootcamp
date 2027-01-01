@@ -4,9 +4,18 @@
 
 import type { OutputFormat } from "./formatter.js";
 
+export type AgentProvider = "copilot" | "codex" | "claude-code" | "command";
+
+/** The local operator selects an agent; never infer executable paths from repository content. */
+export interface AgentSelection {
+  agent?: AgentProvider;
+  agentCommand?: string;
+  agentArgs?: string[];
+}
+
 // CLI Options
 /** CLI options for the bootcamp generator command. */
-export interface BootcampOptions {
+export interface BootcampOptions extends AgentSelection {
   branch: string;
   focus: "onboarding" | "architecture" | "contributing" | "all";
   audience: "all" | "backend" | "frontend" | "sre";
@@ -51,7 +60,7 @@ export interface BootcampOptions {
   /** Skip LLM analysis and emit a deterministic onboarding kit from static analyzers only. */
   noAi?: boolean;
   /** Generate evidence-backed coding-agent context files (AGENTS.md and/or .github/copilot-instructions.md). */
-  agentInstructions?: "agents" | "copilot" | "both";
+  agentInstructions?: "agents" | "copilot" | "claude" | "both" | "all";
   optionSource?: Partial<
     Record<"audience" | "focus" | "maxFiles" | "model" | "style", "cli" | "default">
   >;
@@ -88,6 +97,10 @@ export interface LlmSession {
 
 /** Injectable LLM client interface used by analysis code. */
 export interface LlmClient {
+  /** A native provider uses its own defaults, never Copilot model discovery or fallbacks. */
+  nativeModelDefault?: string;
+  /** false for prompt-only adapters. */
+  supportsTools?: boolean;
   createSession(config: LlmSessionConfig): Promise<LlmSession>;
   stop(): Promise<unknown>;
   /** Optional: connect before listing models (the Copilot SDK client does this). */

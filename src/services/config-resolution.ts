@@ -101,7 +101,9 @@ export async function resolveRunConfiguration(
 
   applyConfigDefault(options, "focus", defaults?.focus);
   applyConfigDefault(options, "audience", defaults?.audience);
-  applyConfigDefault(options, "model", defaults?.model);
+  // Existing config model defaults refer to Copilot. Other providers use their native default unless explicitly overridden.
+  if (!options.agent || options.agent === "copilot")
+    applyConfigDefault(options, "model", defaults?.model);
   applyConfigDefault(options, "maxFiles", normalizeMaxFiles(defaults?.maxFiles));
   applyConfigDefault(options, "style", defaults?.style ?? config?.style);
   if (!options.style && config?.style) {

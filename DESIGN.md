@@ -263,3 +263,7 @@ Starter-task recommendations use the same audience/style selection as FIRST_TASK
 - **Don't** use `#888` or lighter gray for text on dark; `#8b949e` is the floor and body prefers `#e6edf3` (AA).
 - **Don't** make `transform: scale(1.05)` the button's hover feedback — shift background/border instead.
 - **Don't** reach for glassmorphism, backdrop blur, the hero-metric template, per-section uppercase eyebrows, or a modal when an inline affordance would do.
+
+## Agent backends
+
+The default Copilot client retains its existing tool-calling session. The same LlmClient interface supports explicitly selected native CLI and trusted custom-command adapters. Prompt-only agents receive bounded scan excerpts, operate from temporary scratch directories, and use provider-native model selection without fallback to Copilot. The CLI passes prompts over stdin without a shell. Provider choice is part of the facts-cache fingerprint; mutable custom executables bypass it. Web agent selection is made by the server operator, not request data.

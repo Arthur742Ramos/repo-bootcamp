@@ -18,6 +18,7 @@ export interface AnalysisManifest {
     maxFiles: number;
     style: string;
     subdir?: string;
+    agent?: BootcampOptions["agent"];
   };
   scan: {
     filesScanned: number;
@@ -98,6 +99,7 @@ export function createAnalysisManifest(params: {
       maxFiles: options.maxFiles,
       style: options.style ?? "oss",
       ...(options.subdir ? { subdir: options.subdir } : {}),
+      ...(options.agent ? { agent: options.agent } : {}),
     },
     scan: {
       filesScanned: scanResult.files.length,

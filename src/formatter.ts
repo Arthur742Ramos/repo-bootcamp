@@ -611,7 +611,7 @@ export function getFileExtension(format: OutputFormat): string {
  * Coding-agent context files must remain Markdown regardless of presentation format
  * so agents can consume them directly as repository instructions.
  */
-const PRESERVED_MARKDOWN_FILES = new Set(["AGENTS.md", "copilot-instructions.md"]);
+const PRESERVED_MARKDOWN_FILES = new Set(["AGENTS.md", "copilot-instructions.md", "CLAUDE.md"]);
 
 function isPreservedMarkdownFile(name: string): boolean {
   return PRESERVED_MARKDOWN_FILES.has(posix.basename(name));

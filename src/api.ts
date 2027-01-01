@@ -1,4 +1,10 @@
 export {
+  createCommandLlmClient,
+  getAgentInvocation,
+  AGENT_PROVIDERS,
+  parseAgentProvider,
+} from "./agent-provider.js";
+export {
   analyzeRepo,
   createSessionWithFallback,
   readCustomPrompt,
@@ -82,6 +88,8 @@ export {
   type DiscoverTasksOptions,
 } from "./tasks.js";
 export type {
+  AgentProvider,
+  AgentSelection,
   AnalyzeRepoDependencies,
   BootcampOptions,
   LlmClient,

@@ -943,6 +943,56 @@ test *FILES:
     }
   });
 
+  it("generates a kit through an explicitly selected local command adapter", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-agent-e2e-"));
+    tempDirs.push(tempDir);
+    const repo = await createFixtureRepo(tempDir);
+    const output = join(tempDir, "agent-kit");
+    const agent = join(tempDir, "agent.cjs");
+    const facts = buildMockFacts("local/fixture-cli-repo");
+    await writeFile(
+      agent,
+      `
+      const fs = require("node:fs");
+      const request = JSON.parse(fs.readFileSync(0, "utf8"));
+      if (!request.prompt.includes("Fixture CLI Repo") ||
+          fs.existsSync("package.json")) process.exit(9);
+      console.log(${JSON.stringify(JSON.stringify(facts))});
+    `
+    );
+    const result = await runCli(
+      [
+        repo,
+        "--no-clone",
+        "--output",
+        output,
+        "--no-cache",
+        "--agent",
+        "command",
+        "--agent-command",
+        process.execPath,
+        "--agent-arg=" + agent,
+        "--agent-instructions",
+        "all",
+      ],
+      { NODE_ENV: "test", REPO_BOOTCAMP_TEST_LLM_RESPONSE_FILE: undefined },
+      60_000,
+      tempDir
+    );
+    expect(result.exitCode, result.stderr + result.stdout).toBe(0);
+    expect(JSON.parse(await readFile(join(output, "repo_facts.json"), "utf8")).purpose).toBe(
+      facts.purpose
+    );
+    const manifest = JSON.parse(await readFile(join(output, "ANALYSIS_MANIFEST.json"), "utf8"));
+    expect(manifest.options.agent).toBe("command");
+    expect(manifest.analysis.model).toBe("command:default");
+    expect(await readFile(join(output, "CLAUDE.md"), "utf8")).toContain("# CLAUDE.md");
+    expect(await readFile(join(output, "AGENTS.md"), "utf8")).toContain("# AGENTS.md");
+    expect(await readFile(join(output, "copilot-instructions.md"), "utf8")).toContain(
+      "# Copilot Instructions"
+    );
+  }, 90_000);
+
   it("generates the onboarding kit through the real CLI process", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "bootcamp-cli-e2e-"));
     tempDirs.push(tempDir);
