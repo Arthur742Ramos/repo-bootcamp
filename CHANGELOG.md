@@ -7,9 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2027-01-01
+
+### Added
+
+- Generate onboarding kits and ask repository questions with Copilot (the default), Codex, Claude Code, or a trusted command adapter. The web server accepts built-in providers selected by the operator.
+- Add optional `CLAUDE.md` generation and `--agent-instructions all`, while retaining the existing instruction selections.
+- Support explicit native executable paths for Codex and Claude Code, including installations where Windows exposes only a batch shim on PATH.
+
+### Changed
+
+- Choose supported general-purpose Copilot models from the account catalog, favoring Sol, Sonnet, Haiku and Luna; retain explicit model overrides. External agents use their own native defaults.
+- Keep prompt-only command agents separate from Copilot's repository tools. Limit evidence, conversation size, output and request duration; isolate provider working directories, and do not silently fall back to another provider.
+- Separate facts-cache identities by provider and bypass facts caching for trusted custom commands and explicit mutable native launchers.
+
 ### Fixed
 
-- Stop telling newcomers to run a type-check or lint script, such as `typecheck:tests`, as the test suite. A script named `test` now wins over variants declared before it, such as `test:watch`, and npm's "no test specified" placeholder is never suggested.
+- Reject timed-out or canceled requests even when helper processes retain inherited output pipes; prevent cancellation during scratch preparation from launching the provider.
 
 ## [2.1.0] - 2026-12-22
 
@@ -35,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stop telling newcomers to run a type-check or lint script, such as `typecheck:tests`, as the test suite. A script named `test` now wins over variants declared before it, such as `test:watch`, and npm's "no test specified" placeholder is never suggested.
 - Reject explicitly empty impact targets and keep unverified model-supplied paths out of generated facts.
 - Fit security and onboarding health guidance to the repository type and select available Claude models from the account.
 - Make Git, filesystem, and Zsh completion tests portable and add macOS unit CI.
@@ -379,7 +394,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Beautiful CLI output with progress indicators
   - Streaming responses during analysis
 
-[Unreleased]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Arthur742Ramos/repo-bootcamp/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/Arthur742Ramos/repo-bootcamp/releases/tag/v2.0.0
 [1.1.1]: https://github.com/Arthur742Ramos/repo-bootcamp/releases/tag/v1.1.1
