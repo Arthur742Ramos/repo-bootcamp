@@ -39,9 +39,9 @@ bootcamp web --agent claude-code
 bootcamp ./repo --agent command --agent-command node --agent-arg=/absolute/path/to/adapter.mjs
 ```
 
-Copilot remains the default, including its existing model discovery. Codex and
+Copilot remains the default; it discovers eligible modern general-purpose models from the account catalog (Sol, Sonnet, Haiku, Luna), without automatically selecting premium reasoning models. Codex and
 Claude Code use the installed CLI and bounded scan excerpts; pass an explicit
-`--model` to override their native defaults. The custom command receives a JSON
+`--model` to override their native defaults. For Windows shim-only installs, use `--agent-executable <absolute-native-executable>` for the built-in CLI backends. The custom command receives a JSON
 prompt on stdin and returns final output on stdout; it must be a trusted local
 program. No provider falls back to another automatically. Web applies the
 server operator's built-in provider choice, not request payloads. See
@@ -924,6 +924,7 @@ A manager-only exception applies when the explicitly supplied outer repository d
 | `--subdir <path>`              | Scope file scanning and onboarding evidence to a repository directory                                         | repository root     |
 | `--model <model>`              | Override model selection for the selected agent                                                               | auto                |
 | `--agent <provider>`           | AI backend: copilot, codex, claude-code, command                                                              | copilot             |
+| `--agent-executable <path>`    | Absolute native launcher (built-in CLI only)                                                                  | -                   |
 | `--agent-command <executable>` | Trusted local executable (command backend only)                                                               | -                   |
 | `--agent-arg <arg>`            | Repeatable executable argument, use = for flags                                                               | -                   |
 | `-s, --style <style>`          | Output style: corporate, startup, oss, academic, minimal                                                      | `oss`               |

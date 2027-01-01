@@ -126,6 +126,7 @@ export async function runAskCommand(
               {
                 agent: options.agent,
                 agentCommand: options.agentCommand,
+                agentExecutable: options.agentExecutable,
                 agentArgs: options.agentArgs,
               },
             ]
@@ -140,6 +141,7 @@ export async function runAskCommand(
           ? {
               agent: options.agent,
               agentCommand: options.agentCommand,
+              agentExecutable: options.agentExecutable,
               agentArgs: options.agentArgs,
             }
           : {}),

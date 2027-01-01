@@ -56,7 +56,7 @@ _Generate comprehensive onboarding docs in under 60 seconds_
 
 ## Choose your AI agent
 
-Copilot remains the default and continues to use its repository-tool integration.
+Copilot remains the default and continues to use its repository-tool integration. Model discovery prefers current Sol and Sonnet families from the account catalog, then Haiku/Luna; premium reasoning models are not automatic defaults.
 Use an installed, authenticated CLI for other agents:
 
 ```bash
@@ -89,7 +89,11 @@ arguments; use `--agent-arg=--flag` for flags. Optional `--model` is exposed to
 the custom command as `REPO_BOOTCAMP_AGENT_MODEL`. The command must be explicitly
 selected by the local operator; it is never chosen by repository content or
 web request data. Use a native executable or Node wrapper on Windows (shell
-scripts and batch-file shims are not automatically run through a shell).
+scripts and batch-file shims are not automatically run through a shell). If an npm
+installation provides only a `codex.cmd` or `claude.cmd` shim on PATH, pass the
+installed native executable explicitly with `--agent-executable C:\path\to\agent.exe`
+for generation and Q&A. The web server requires the native launcher on PATH.
+Actual provider launches on Windows need a separate install-route smoke test.
 The web server accepts the built-in providers only, selected at startup.
 Failures do not silently fall back to another provider. Generated facts from
 different providers have separate cache identities; custom commands bypass
@@ -220,7 +224,7 @@ npm run format:check
 ## Requirements & Model Selection
 
 - **Runtime:** Node.js 22.18+ (22.x) or Node.js 24+ (recommended)
-- **AI mode:** an authenticated agent of your choice. Copilot SDK is the default (existing model discovery and fallbacks are unchanged); Codex and Claude Code use their installed CLI and native model default, unless you set `--model`.
+- **AI mode:** an authenticated agent of your choice. Copilot SDK is the default (discovers available current general-purpose models; uses documented fallbacks when discovery is unavailable); Codex and Claude Code use their installed CLI and native model default, unless you set `--model`.
 - **Offline mode:** `--no-ai` and all standalone analyzers work with no Copilot token
 - **Optional:** `gh` CLI for `--create-issues` and `publish --create-pr`
 

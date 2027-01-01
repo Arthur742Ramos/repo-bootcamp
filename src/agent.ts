@@ -68,6 +68,7 @@ function getModelContextWindow(model?: string): number {
     return 200_000;
   }
   if (
+    normalized.includes("gpt-6") ||
     normalized.includes("gpt-5") ||
     normalized.includes("gpt-4") ||
     normalized.includes("gpt-4o") ||
@@ -323,7 +324,9 @@ export function resolveAnalysisInputs(
     systemPrompt,
     customPrompt,
     formatStylePromptSection(styleConfig),
-    ...(externalAgent ? [options.agent, options.agentCommand, options.agentArgs ?? []] : []),
+    ...(externalAgent
+      ? [options.agent, options.agentCommand, options.agentExecutable, options.agentArgs ?? []]
+      : ["copilot-catalog-general-v2"]),
   ];
   return {
     fast,
@@ -848,22 +851,26 @@ function parseAndValidateRepoFacts(
 
 /**
  * Fallback models to try, in order, when the Copilot account's own model list
- * cannot be read. Copilot model identifiers use dotted versions (for example
- * `claude-sonnet-4.5`), as the Copilot SDK documents.
+ * cannot be read. Prefer current general-purpose models, not premium
+ * reasoning models. These IDs are documented by the Copilot CLI reference.
  */
-export const PREFERRED_MODELS = ["claude-sonnet-4.6", "claude-sonnet-4.5"];
+export const PREFERRED_MODELS = ["gpt-6.2-sol", "claude-sonnet-5.5", "claude-haiku-5.5"];
 
 /** Minimal model metadata read from the Copilot SDK's `listModels()`. */
 export interface AvailableModelInfo {
   id: string;
   policy?: { state?: string };
+  capabilities?: { supports?: { toolCalls?: boolean } };
+  utility?: boolean;
+  modelPickerCategory?: string;
+  modelPickerPriceCategory?: string;
 }
 
 const CLAUDE_FAMILY_RANK: Record<string, number> = { opus: 0, sonnet: 1, haiku: 2 };
 const PLAIN_CLAUDE_MODEL_ID = /^claude-(opus|sonnet|haiku)-(\d+(?:\.\d+)*)$/;
 
 /**
- * Rank the Claude models an account offers: Opus before Sonnet before Haiku,
+ * Legacy opt-in ranking helper retained for API compatibility: Opus before Sonnet before Haiku,
  * newest version first. Variants with a suffix (such as `-fast`) and models
  * whose policy is disabled are skipped.
  */
@@ -892,6 +899,57 @@ export function rankAvailableClaudeModels(models: readonly AvailableModelInfo[])
   return [...new Set(ranked.map((entry) => entry.id))];
 }
 
+/** Select only enabled, broadly capable models by default. A user can still
+ * explicitly request a premium or legacy model with --model. New minor
+ * versions within a recognized modern family need no code change.
+ */
+export function rankAvailableGeneralModels(models: readonly AvailableModelInfo[]): string[] {
+  const ranked: Array<{ id: string; family: number; version: number[] }> = [];
+  for (const model of models) {
+    if (
+      !model ||
+      typeof model.id !== "string" ||
+      model.policy?.state === "disabled" ||
+      model.utility ||
+      model.capabilities?.supports?.toolCalls === false ||
+      model.modelPickerCategory === "powerful" ||
+      model.modelPickerPriceCategory === "high" ||
+      model.modelPickerPriceCategory === "very_high"
+    )
+      continue;
+    const gpt = /^gpt-(\d+(?:\.\d+)*)-(sol|luna)$/.exec(model.id);
+    const claude = /^claude-(sonnet|haiku)-(\d+(?:\.\d+)*)$/.exec(model.id);
+    if (gpt) {
+      const version = gpt[1].split(".").map(Number);
+      if (version[0] < 6) continue;
+      ranked.push({ id: model.id, family: gpt[2] === "sol" ? 0 : 3, version });
+    } else if (claude) {
+      const version = claude[2].split(".").map(Number);
+      if (version[0] < 5) continue;
+      ranked.push({ id: model.id, family: claude[1] === "sonnet" ? 1 : 2, version });
+    } else if (
+      model.id !== "auto" &&
+      !/opus|astra|fable|mythos|fast-mode/i.test(model.id) &&
+      !/^(gpt-|claude-)/i.test(model.id) &&
+      (model.modelPickerCategory === "versatile" || model.modelPickerCategory === "lightweight") &&
+      (model.modelPickerPriceCategory === "low" || model.modelPickerPriceCategory === "medium")
+    ) {
+      // A new model family can be selected using advertised capabilities and
+      // price tiers, rather than requiring a new hard-coded list.
+      ranked.push({ id: model.id, family: 4, version: [] });
+    }
+  }
+  ranked.sort((a, b) => {
+    if (a.family !== b.family) return a.family - b.family;
+    for (let i = 0; i < Math.max(a.version.length, b.version.length); i++) {
+      const delta = (b.version[i] ?? 0) - (a.version[i] ?? 0);
+      if (delta !== 0) return delta;
+    }
+    return a.id.localeCompare(b.id);
+  });
+  return [...new Set(ranked.map((model) => model.id))];
+}
+
 interface ModelListingClient {
   nativeModelDefault?: string;
   start?: () => Promise<unknown>;
@@ -899,8 +957,8 @@ interface ModelListingClient {
 }
 
 /**
- * Models to try, best first: the account's available Claude models when the
- * client can list them, then the static fallbacks.
+ * Use the account's current eligible model catalog when available. Use
+ * documented fallbacks only when discovery is unavailable or empty.
  */
 export async function resolvePreferredModels(
   client: ModelListingClient,
@@ -909,8 +967,8 @@ export async function resolvePreferredModels(
   if (typeof client.listModels !== "function") return [...PREFERRED_MODELS];
   try {
     if (typeof client.start === "function") await client.start();
-    const available = rankAvailableClaudeModels(await client.listModels());
-    return [...new Set([...available, ...PREFERRED_MODELS])];
+    const catalog = await client.listModels();
+    return catalog.length ? rankAvailableGeneralModels(catalog) : [...PREFERRED_MODELS];
   } catch (error: unknown) {
     if (verbose) {
       console.log(chalk.gray(`Could not list Copilot models: ${getErrorMessage(error)}`));
@@ -1088,7 +1146,11 @@ export async function createSessionWithFallback<TConfig extends Record<string, u
     }
   }
 
-  // If all models failed, throw error
+  // Never escalate to premium or retired defaults when only those are offered.
+  if (modelsToTry.length === 0)
+    throw new Error(
+      "No eligible general-purpose models in the Copilot catalog. Select an available model with --model."
+    );
   throw new Error(`No available models. Tried: ${modelsToTry.join(", ")}`);
 }
 

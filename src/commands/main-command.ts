@@ -770,6 +770,7 @@ export async function runMainCommand(repoUrl: string, options: BootcampOptions):
             ? {
                 agent: options.agent,
                 agentCommand: options.agentCommand,
+                agentExecutable: options.agentExecutable,
                 agentArgs: options.agentArgs,
               }
             : {}),

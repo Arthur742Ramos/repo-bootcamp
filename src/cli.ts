@@ -83,6 +83,7 @@ interface MainActionOptions {
   model?: string;
   agent?: BootcampOptions["agent"];
   agentCommand?: string;
+  agentExecutable?: string;
   agentArg?: string[];
   keepTemp?: boolean;
   jsonOnly?: boolean;
@@ -120,6 +121,7 @@ interface AskActionOptions {
   model?: string;
   agent?: BootcampOptions["agent"];
   agentCommand?: string;
+  agentExecutable?: string;
   agentArg?: string[];
   verbose?: boolean;
   question?: string;
@@ -259,6 +261,9 @@ interface TasksActionOptions {
 
 interface WebActionOptions {
   [key: string]: unknown;
+  agentExecutable?: string;
+  agentCommand?: string;
+  agentArg?: string[];
   port?: number;
   host?: string;
   reuseCheckout?: boolean;
@@ -586,6 +591,10 @@ program
     "Agent: copilot (default), codex, claude-code, command",
     parseAgentProvider
   )
+  .option(
+    "--agent-executable <path>",
+    "Absolute native launcher for Codex or Claude Code (no shell shims)"
+  )
   .option("--agent-command <executable>", "Trusted local executable for --agent command")
   .option(
     "--agent-arg <arg>",
@@ -670,6 +679,7 @@ program
       model: opts.model,
       ...(opts.agent ? { agent: opts.agent } : {}),
       ...(opts.agentCommand !== undefined ? { agentCommand: opts.agentCommand } : {}),
+      ...(opts.agentExecutable !== undefined ? { agentExecutable: opts.agentExecutable } : {}),
       ...(opts.agentArg?.length ? { agentArgs: opts.agentArg } : {}),
       keepTemp: opts.keepTemp || false,
       jsonOnly: opts.jsonOnly || false,
@@ -766,6 +776,10 @@ program
     "Agent: copilot (default), codex, claude-code, command",
     parseAgentProvider
   )
+  .option(
+    "--agent-executable <path>",
+    "Absolute native launcher for Codex or Claude Code (no shell shims)"
+  )
   .option("--agent-command <executable>", "Trusted local executable for --agent command")
   .option(
     "--agent-arg <arg>",
@@ -784,6 +798,7 @@ program
     validateAgentSelection({
       agent: opts.agent,
       agentCommand: opts.agentCommand,
+      agentExecutable: opts.agentExecutable,
       agentArgs: opts.agentArg,
     });
     await runAskCommand(repoUrl, {
@@ -791,6 +806,7 @@ program
       model: opts.model,
       ...(opts.agent ? { agent: opts.agent } : {}),
       ...(opts.agentCommand !== undefined ? { agentCommand: opts.agentCommand } : {}),
+      ...(opts.agentExecutable !== undefined ? { agentExecutable: opts.agentExecutable } : {}),
       ...(opts.agentArg?.length ? { agentArgs: opts.agentArg } : {}),
       noClone: isNegativeOptionEnabled(opts, "noClone", "clone"),
       ...(opts.auth ? { auth: true } : {}),
@@ -869,8 +885,15 @@ program
   .action((_rawOpts, command: Command) => {
     const opts = command.optsWithGlobals() as WebActionOptions;
     const port = opts.port ?? 3000;
-    if (opts.agent === "command") {
-      throw new Error("The web server accepts only built-in agents, not custom commands");
+    if (
+      opts.agent === "command" ||
+      opts.agentCommand !== undefined ||
+      opts.agentArg?.length ||
+      opts.agentExecutable !== undefined
+    ) {
+      throw new Error(
+        "The web server accepts only built-in agents on PATH, not custom executables or arguments"
+      );
     }
     if (opts.reuseCheckout || opts.agent) {
       startServer(port, opts.host, {

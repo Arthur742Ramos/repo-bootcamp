@@ -64,6 +64,21 @@ describe("agent provider selection", () => {
     expect(() => parseAgentProvider("not-real")).toThrow("Unknown agent");
   });
 
+  it("allows an explicit native launcher without permitting a shell shim", () => {
+    const native = getAgentInvocation(
+      { agent: "codex", agentExecutable: process.execPath },
+      "chosen"
+    );
+    expect(native.executable).toBe(process.execPath);
+    expect(native.args).toContain("--sandbox");
+    expect(() =>
+      getAgentInvocation({ agent: "codex", agentExecutable: join(tmpdir(), "codex.cmd") })
+    ).toThrow("not a shell or batch shim");
+    expect(() =>
+      validateAgentSelection({ agent: "copilot", agentExecutable: process.execPath })
+    ).toThrow("requires --agent");
+  });
+
   it("separates cache identities and keeps default Copilot unchanged", () => {
     const common = {
       focus: "all",

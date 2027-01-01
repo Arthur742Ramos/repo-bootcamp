@@ -10,6 +10,8 @@ export type AgentProvider = "copilot" | "codex" | "claude-code" | "command";
 export interface AgentSelection {
   agent?: AgentProvider;
   agentCommand?: string;
+  /** Explicit absolute native launcher path for Codex/Claude Code. */
+  agentExecutable?: string;
   agentArgs?: string[];
 }
 
@@ -105,8 +107,17 @@ export interface LlmClient {
   stop(): Promise<unknown>;
   /** Optional: connect before listing models (the Copilot SDK client does this). */
   start?(): Promise<unknown>;
-  /** Optional: the account's available models, used to pick the best Claude model. */
-  listModels?(): Promise<readonly { id: string; policy?: { state?: string } }[]>;
+  /** Optional: the account's available models, used to select eligible general-purpose models. */
+  listModels?(): Promise<
+    readonly {
+      id: string;
+      policy?: { state?: string };
+      capabilities?: { supports?: { toolCalls?: boolean } };
+      utility?: boolean;
+      modelPickerCategory?: string;
+      modelPickerPriceCategory?: string;
+    }[]
+  >;
 }
 
 /** Optional dependency injection hooks for analyzeRepo. */

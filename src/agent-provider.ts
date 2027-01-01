@@ -30,6 +30,20 @@ export function parseAgentProvider(value: string): AgentProvider {
 
 export function validateAgentSelection(options: AgentSelection): void {
   const provider = parseAgentProvider(options.agent ?? "copilot");
+  if (options.agentExecutable !== undefined) {
+    if (provider !== "codex" && provider !== "claude-code") {
+      throw new Error("--agent-executable requires --agent codex or --agent claude-code");
+    }
+    if (
+      !isAbsolute(options.agentExecutable) ||
+      options.agentExecutable.includes("\0") ||
+      /\.(cmd|bat|ps1)$/i.test(options.agentExecutable)
+    ) {
+      throw new Error(
+        "--agent-executable must be an absolute path to a native executable, not a shell or batch shim"
+      );
+    }
+  }
   if (provider === "command" && !options.agentCommand?.trim()) {
     throw new Error("--agent command requires --agent-command <executable>");
   }
@@ -62,7 +76,7 @@ export function getAgentInvocation(options: AgentSelection, model?: string): Com
   switch (options.agent) {
     case "codex":
       return {
-        executable: "codex",
+        executable: options.agentExecutable ?? "codex",
         args: [
           "exec",
           "--ephemeral",
@@ -86,7 +100,7 @@ export function getAgentInvocation(options: AgentSelection, model?: string): Com
       };
     case "claude-code":
       return {
-        executable: "claude",
+        executable: options.agentExecutable ?? "claude",
         args: [
           "--print",
           "--output-format",
@@ -182,7 +196,7 @@ async function runCommand(
       );
       child.on("error", (error) => {
         failure ??= new Error(
-          `Could not launch agent '${optionsLabel(invocation.executable)}'. Install and authenticate the CLI first.`,
+          `Could not launch agent '${optionsLabel(invocation.executable)}'. Install and authenticate the CLI first. On Windows, use the native executable (not a .cmd shim) or pass --agent-executable for a built-in provider.`,
           { cause: error }
         );
       });
